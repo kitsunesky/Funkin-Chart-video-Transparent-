@@ -143,6 +143,9 @@ object WebmAlphaExporter {
           downscroll = settings.downscroll,
           showOpponent = settings.showOpponent,
           showPlayer = settings.showPlayer,
+          middlescroll = settings.middlescroll,
+          showHealthBar = settings.showHealthBar,
+          showSplashes = settings.showSplashes,
           noteskin = noteskin,
         )
         extractYuvFromBitmap(

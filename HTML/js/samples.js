@@ -142,7 +142,11 @@
         sourceEngine: "PSYCH",
         activeDifficulty: "hard",
         availableDifficulties: ["hard"],
-        sections: sections
+        sections: sections,
+        events: [
+          { id: nextId(), timeMs: sMs * 16, eventName: "Add Camera Zoom", value1: "0.04", value2: "0.04" },
+          { id: nextId(), timeMs: sMs * 32, eventName: "Hey!", value1: "Both", value2: "" }
+        ]
       }),
       modchartEvents: [
         {
@@ -203,7 +207,8 @@
         sourceEngine: "PSYCH",
         activeDifficulty: "hard",
         availableDifficulties: ["hard"],
-        sections: sections
+        sections: sections,
+        events: []
       }),
       modchartEvents: []
     };
@@ -246,7 +251,11 @@
         sourceEngine: "PSYCH",
         activeDifficulty: "hard",
         availableDifficulties: ["hard"],
-        sections: sections
+        sections: sections,
+        events: [
+          { id: nextId(), timeMs: sMs * 32, eventName: "Camera Flash", value1: "0.7", value2: "FFFFFF" },
+          { id: nextId(), timeMs: sMs * 48, eventName: "Screen Shake", value1: "0.02", value2: "0.35" }
+        ]
       }),
       modchartEvents: [
         {

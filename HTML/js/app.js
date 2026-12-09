@@ -2,17 +2,30 @@
   "use strict";
 
   var DIR_COLORS = ["#C24B99", "#00FFFF", "#12FA05", "#F9393F"];
+  var SONG_EVENT_PRESETS = [
+    { eventName: "Add Camera Zoom", defaultVal1: "0.03", defaultVal2: "0.04" },
+    { eventName: "Hey!", defaultVal1: "Both", defaultVal2: "" },
+    { eventName: "Play Animation", defaultVal1: "hey", defaultVal2: "bf" },
+    { eventName: "Camera Flash", defaultVal1: "0.75", defaultVal2: "0.4" },
+    { eventName: "Screen Shake", defaultVal1: "0.02", defaultVal2: "0.35" },
+    { eventName: "Change Character", defaultVal1: "bf", defaultVal2: "bf-car" },
+    { eventName: "Set GF Speed", defaultVal1: "2", defaultVal2: "" }
+  ];
 
   var state = {
     chart: null,
     modchartEvents: [],
     selectedModId: null,
+    selectedSongEventId: null,
     selectedSectionIndex: 0,
     selectedNoteId: null,
     activeNoteType: "",
     currentTimeMs: 0,
     isPlaying: false,
     downscroll: false,
+    middlescroll: false,
+    showHealthBar: true,
+    showSplashes: true,
     showAlphaGrid: true,
     showOpponent: true,
     showPlayer: true,
@@ -82,8 +95,10 @@
     state.isPlaying = false;
     if (state.audioEl) state.audioEl.pause();
     state.chart = FC.makeChartHelpers(JSON.parse(JSON.stringify(bundle.chart)));
+    if (!Array.isArray(state.chart.events)) state.chart.events = [];
     state.modchartEvents = JSON.parse(JSON.stringify(bundle.modchartEvents || []));
     state.selectedModId = state.modchartEvents.length ? state.modchartEvents[0].id : null;
+    state.selectedSongEventId = state.chart.events.length ? state.chart.events[0].id : null;
     state.selectedSectionIndex = 0;
     state.selectedNoteId = null;
     state.currentTimeMs = 0;
@@ -94,11 +109,12 @@
 
   function refreshAll() {
     var chart = state.chart;
+    if (!Array.isArray(chart.events)) chart.events = [];
     var eng = FC.engineMeta(chart.sourceEngine);
     el("topbar-subtitle").textContent = chart.songName.toUpperCase() + " | " + Math.round(chart.bpm) + " BPM | " + eng.shortLabel.toUpperCase();
     el("hud-bpm").textContent = Math.round(chart.effectiveBpmAt(state.currentTimeMs)) + " BPM | x" + Number(chart.speed).toFixed(1);
     el("hud-characters").textContent = chart.player1.toUpperCase() + " vs " + chart.player2.toUpperCase();
-    el("hud-counts").textContent = "Notes: " + chart.allNotesSorted().length + " | Mods: " + state.modchartEvents.length;
+    el("hud-counts").textContent = "Notes: " + chart.allNotesSorted().length + " | Mods: " + state.modchartEvents.length + " | Ev: " + chart.events.length;
 
     var skinReady = Boolean(state.noteskin.enabled && state.noteskin.image && state.noteskin.atlas);
     el("hud-skin").hidden = !skinReady;
@@ -106,7 +122,13 @@
     el("stage-card").classList.toggle("solid-bg", !state.showAlphaGrid);
 
     el("chip-downscroll").classList.toggle("fc-chip-active", state.downscroll);
+    el("chip-middlescroll").classList.toggle("fc-chip-active", state.middlescroll);
+    el("chip-healthbar").classList.toggle("fc-chip-active-magenta", state.showHealthBar);
+    el("chip-splashes").classList.toggle("fc-chip-active", state.showSplashes);
     el("chip-exp-down").classList.toggle("fc-chip-active", state.downscroll);
+    el("chip-exp-middle").classList.toggle("fc-chip-active", state.middlescroll);
+    el("chip-exp-health").classList.toggle("fc-chip-active-magenta", state.showHealthBar);
+    el("chip-exp-splash").classList.toggle("fc-chip-active", state.showSplashes);
     el("chip-alpha-grid").classList.toggle("fc-chip-active-magenta", state.showAlphaGrid);
     el("chip-exp-opp").classList.toggle("fc-chip-active", state.showOpponent);
     el("chip-exp-bf").classList.toggle("fc-chip-active", state.showPlayer);
@@ -122,6 +144,7 @@
     refreshSectionPanel();
     refreshSongPanel();
     refreshModchartPanel();
+    refreshEventsPanel();
     refreshNoteskinPanel();
     refreshExportEngineChips();
   }
@@ -140,6 +163,9 @@
       modchartEvents: state.modchartEvents,
       timeMs: state.currentTimeMs,
       downscroll: state.downscroll,
+      middlescroll: state.middlescroll,
+      showHealthBar: state.showHealthBar,
+      showSplashes: state.showSplashes,
       showOpponent: state.showOpponent,
       showPlayer: state.showPlayer,
       noteskin: state.noteskin
@@ -186,6 +212,23 @@
     ctx.fillStyle = "#FF2A7A";
     ctx.fillRect(colW * 4 - 1.5, 0, 3, canvas.height);
 
+    // Song Events markers in current section
+    var secEvents = chart.events || [];
+    for (var ei = 0; ei < secEvents.length; ei++) {
+      var ev = secEvents[ei];
+      var evStep = (ev.timeMs - secStart) / stepMs;
+      if (evStep < -0.25 || evStep >= stepCount + 0.25) continue;
+      var ey = evStep * rowH;
+      ctx.fillStyle = "rgba(255, 230, 0, 0.22)";
+      ctx.fillRect(0, ey, w, 4);
+      ctx.fillStyle = "#FFE600";
+      ctx.fillRect(2, ey + 4, 24, 15);
+      ctx.fillStyle = "#090A10";
+      ctx.font = "bold 10px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("EV", 14, ey + 15);
+    }
+
     // Draw notes + sustain tails inside section
     sec.notes.forEach(function (note) {
       var relStep = (note.strumTimeMs - secStart) / stepMs;
@@ -197,8 +240,11 @@
       if (note.sustainLengthMs > 5) {
         var susPx = (note.sustainLengthMs / stepMs) * rowH;
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = 0.55;
         ctx.fillRect(nx - 6, ny, 12, susPx);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.globalAlpha = 0.26;
+        ctx.fillRect(nx - 2, ny, 4, susPx);
         ctx.globalAlpha = 1;
       }
 
@@ -345,6 +391,41 @@
       el("mod-" + k).value = String(sel[k]);
       el("val-" + k).textContent = k === "scaleX" || k === "scaleY" || k === "alpha" ? Number(sel[k]).toFixed(2) : (k === "waveSpeed" ? Number(sel[k]).toFixed(1) : String(Math.round(sel[k])));
     });
+  }
+
+  function refreshEventsPanel() {
+    var evList = state.chart.events || [];
+    el("song-event-count").textContent = String(evList.length);
+    var listEl = el("song-events-list");
+    listEl.innerHTML = "";
+
+    evList.forEach(function (ev) {
+      var st = Math.max(0, Math.floor(state.chart.timeToStep(ev.timeMs)));
+      var item = document.createElement("div");
+      item.className = "fc-list-item" + (ev.id === state.selectedSongEventId ? " selected" : "");
+      item.innerHTML = "<span><b>" + ev.eventName + "</b> | V1: " + (ev.value1 || "-") + "</span><span>ST " + String(st).padStart(3, "0") + "</span>";
+      item.onclick = function () {
+        state.selectedSongEventId = ev.id;
+        if (!state.isPlaying) {
+          state.currentTimeMs = ev.timeMs;
+        }
+        refreshAll();
+      };
+      listEl.appendChild(item);
+    });
+
+    var sel = evList.find(function (e) { return e.id === state.selectedSongEventId; });
+    var inspector = el("song-event-inspector");
+    if (!sel) {
+      inspector.hidden = true;
+      return;
+    }
+    inspector.hidden = false;
+    el("ev-name").value = sel.eventName || "";
+    el("ev-val1").value = sel.value1 || "";
+    el("ev-val2").value = sel.value2 || "";
+    var curSt = Math.max(0, Math.floor(state.chart.timeToStep(state.currentTimeMs)));
+    el("btn-move-event-playhead").textContent = "Move Event to Playhead (Step " + curSt + ")";
   }
 
   function refreshNoteskinPanel() {
@@ -510,6 +591,9 @@
       startMs: startMs,
       endMs: endMs,
       downscroll: state.downscroll,
+      middlescroll: state.middlescroll,
+      showHealthBar: state.showHealthBar,
+      showSplashes: state.showSplashes,
       showOpponent: state.showOpponent,
       showPlayer: state.showPlayer,
       signal: signal,
@@ -562,6 +646,18 @@
       state.downscroll = !state.downscroll;
       refreshAll();
     };
+    el("chip-middlescroll").onclick = function () {
+      state.middlescroll = !state.middlescroll;
+      refreshAll();
+    };
+    el("chip-healthbar").onclick = function () {
+      state.showHealthBar = !state.showHealthBar;
+      refreshAll();
+    };
+    el("chip-splashes").onclick = function () {
+      state.showSplashes = !state.showSplashes;
+      refreshAll();
+    };
     el("chip-alpha-grid").onclick = function () {
       state.showAlphaGrid = !state.showAlphaGrid;
       refreshAll();
@@ -582,6 +678,8 @@
         try {
           state.lastImportedRawJson = txt;
           state.chart = FC.parseChart(txt, null, state.vSliceMetadata);
+          if (!Array.isArray(state.chart.events)) state.chart.events = [];
+          state.selectedSongEventId = state.chart.events.length ? state.chart.events[0].id : null;
           state.exportTargetEngine = state.chart.sourceEngine;
           state.selectedSectionIndex = 0;
           state.selectedNoteId = null;
@@ -747,6 +845,66 @@
         updateSelectedMod(function (ev) { ev[k] = v; });
       };
     });
+
+    // Song Events Presets & Inspector
+    var songEventPresetRow = el("song-event-preset-row");
+    SONG_EVENT_PRESETS.forEach(function (preset) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fc-chip";
+      btn.textContent = "+ " + preset.eventName;
+      btn.onclick = function () {
+        var ev = {
+          id: FC.nextId(),
+          timeMs: state.currentTimeMs,
+          eventName: preset.eventName,
+          value1: preset.defaultVal1,
+          value2: preset.defaultVal2
+        };
+        state.chart.events.push(ev);
+        state.chart.events.sort(function (a, b) { return a.timeMs - b.timeMs; });
+        state.selectedSongEventId = ev.id;
+        refreshAll();
+        showToast("Added event '" + preset.eventName + "'");
+      };
+      songEventPresetRow.appendChild(btn);
+    });
+
+    el("btn-add-blank-event").onclick = function () {
+      var ev = {
+        id: FC.nextId(),
+        timeMs: state.currentTimeMs,
+        eventName: "Add Camera Zoom",
+        value1: "0.03",
+        value2: "0.04"
+      };
+      state.chart.events.push(ev);
+      state.chart.events.sort(function (a, b) { return a.timeMs - b.timeMs; });
+      state.selectedSongEventId = ev.id;
+      refreshAll();
+    };
+    el("btn-delete-song-event").onclick = function () {
+      state.chart.events = state.chart.events.filter(function (e) { return e.id !== state.selectedSongEventId; });
+      state.selectedSongEventId = state.chart.events.length ? state.chart.events[0].id : null;
+      refreshAll();
+    };
+    function updateSelectedSongEvent(fn) {
+      var ev = state.chart.events.find(function (e) { return e.id === state.selectedSongEventId; });
+      if (!ev) return;
+      fn(ev);
+      state.chart.events.sort(function (a, b) { return a.timeMs - b.timeMs; });
+      renderStage();
+      renderGridCanvas();
+      refreshEventsPanel();
+      el("hud-counts").textContent = "Notes: " + state.chart.allNotesSorted().length + " | Mods: " + state.modchartEvents.length + " | Ev: " + state.chart.events.length;
+    }
+    el("ev-name").oninput = function (e) { updateSelectedSongEvent(function (ev) { ev.eventName = e.target.value; }); };
+    el("ev-val1").oninput = function (e) { updateSelectedSongEvent(function (ev) { ev.value1 = e.target.value; }); };
+    el("ev-val2").oninput = function (e) { updateSelectedSongEvent(function (ev) { ev.value2 = e.target.value; }); };
+    el("btn-move-event-playhead").onclick = function () {
+      updateSelectedSongEvent(function (ev) { ev.timeMs = state.currentTimeMs; });
+      showToast("Moved event to playhead");
+    };
 
     // Noteskin
     el("input-skin-png").onchange = function (e) {
@@ -923,6 +1081,9 @@
     el("chip-exp-opp").onclick = function () { state.showOpponent = !state.showOpponent; refreshAll(); };
     el("chip-exp-bf").onclick = function () { state.showPlayer = !state.showPlayer; refreshAll(); };
     el("chip-exp-down").onclick = function () { state.downscroll = !state.downscroll; refreshAll(); };
+    el("chip-exp-middle").onclick = function () { state.middlescroll = !state.middlescroll; refreshAll(); };
+    el("chip-exp-health").onclick = function () { state.showHealthBar = !state.showHealthBar; refreshAll(); };
+    el("chip-exp-splash").onclick = function () { state.showSplashes = !state.showSplashes; refreshAll(); };
     el("btn-download-video").onclick = runExportVideo;
     el("btn-cancel-export").onclick = function () {
       if (state.exportSignal) state.exportSignal.cancelled = true;

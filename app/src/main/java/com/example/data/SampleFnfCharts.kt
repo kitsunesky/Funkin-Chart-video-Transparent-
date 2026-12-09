@@ -3,6 +3,7 @@ package com.example.data
 import com.example.model.FnfChart
 import com.example.model.FnfNote
 import com.example.model.FnfSection
+import com.example.model.FnfSongEvent
 import com.example.model.ModchartBehavior
 import com.example.model.ModchartEasing
 import com.example.model.ModchartEvent
@@ -72,6 +73,10 @@ object SampleFnfCharts {
         player1 = "bf",
         player2 = "dad",
         sections = sections,
+        events = listOf(
+          FnfSongEvent(timeMs = stepMs * 16, eventName = "Add Camera Zoom", value1 = "0.04", value2 = "0.04"),
+          FnfSongEvent(timeMs = stepMs * 32, eventName = "Hey!", value1 = "Both", value2 = ""),
+        ),
       ),
       modchartEvents = listOf(
         ModchartEvent(
@@ -165,6 +170,10 @@ object SampleFnfCharts {
         player1 = "bf",
         player2 = "whitty",
         sections = sections,
+        events = listOf(
+          FnfSongEvent(timeMs = stepMs * 32, eventName = "Camera Flash", value1 = "0.7", value2 = "FFFFFF"),
+          FnfSongEvent(timeMs = stepMs * 48, eventName = "Screen Shake", value1 = "0.02", value2 = "0.35"),
+        ),
       ),
       modchartEvents = listOf(
         ModchartEvent(

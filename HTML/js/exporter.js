@@ -137,6 +137,9 @@
         modchartEvents: opts.modchartEvents,
         timeMs: t,
         downscroll: opts.downscroll,
+        middlescroll: opts.middlescroll,
+        showHealthBar: opts.showHealthBar,
+        showSplashes: opts.showSplashes,
         showOpponent: opts.showOpponent,
         showPlayer: opts.showPlayer,
         noteskin: opts.noteskin
@@ -203,6 +206,9 @@
         modchartEvents: opts.modchartEvents,
         timeMs: t,
         downscroll: opts.downscroll,
+        middlescroll: opts.middlescroll,
+        showHealthBar: opts.showHealthBar,
+        showSplashes: opts.showSplashes,
         showOpponent: opts.showOpponent,
         showPlayer: opts.showPlayer,
         noteskin: opts.noteskin

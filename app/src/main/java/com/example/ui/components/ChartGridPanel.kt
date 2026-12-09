@@ -306,17 +306,20 @@ fun ChartGridPanel(
             ),
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          val rowStartMs = secStartMs + step * stepMs
+          val hasEventHere = chart.events.any { abs(it.timeMs - rowStartMs) < (stepMs * 0.45) }
           Box(
             modifier = Modifier
               .width(30.dp)
               .height(38.dp)
-              .background(if (isBeatStart) FnfPanelElevated else FnfBackground),
+              .background(if (hasEventHere) FnfYellow else if (isBeatStart) FnfPanelElevated else FnfBackground),
             contentAlignment = Alignment.Center,
           ) {
             Text(
-              text = step.toString(),
+              text = if (hasEventHere) "EV" else step.toString(),
               style = MaterialTheme.typography.labelSmall,
-              color = if (isBeatStart) FnfTextPrimary else FnfTextMuted,
+              color = if (hasEventHere) FnfBackground else if (isBeatStart) FnfTextPrimary else FnfTextMuted,
+              fontWeight = if (hasEventHere) FontWeight.Bold else FontWeight.Normal,
             )
           }
 
@@ -334,6 +337,16 @@ fun ChartGridPanel(
             val cellNote: FnfNote? = section.notes.firstOrNull {
               it.lane == lane && abs(it.strumTimeMs - expectedTime) < (stepMs * 0.45)
             }
+            val activeHoldNote: FnfNote? = if (cellNote == null) {
+              section.notes.firstOrNull {
+                it.lane == lane &&
+                  it.sustainLengthMs > stepMs * 0.5 &&
+                  expectedTime > it.strumTimeMs + stepMs * 0.45 &&
+                  expectedTime <= it.strumTimeMs + it.sustainLengthMs + stepMs * 0.15
+              }
+            } else {
+              null
+            }
             val isNoteSelected = cellNote != null && cellNote.id == selectedNoteId
 
             Box(
@@ -345,6 +358,15 @@ fun ChartGridPanel(
                 .testTag("grid_cell_${step}_$lane"),
               contentAlignment = Alignment.Center,
             ) {
+              if (activeHoldNote != null) {
+                val isHurtHold = NoteTypeOption.fromRaw(activeHoldNote.noteType) == NoteTypeOption.HURT
+                Box(
+                  modifier = Modifier
+                    .width(12.dp)
+                    .fillMaxSize()
+                    .background((if (isHurtHold) FnfRed else laneColor(lane)).copy(alpha = 0.55f))
+                )
+              }
               if (cellNote != null) {
                 val isHurt = NoteTypeOption.fromRaw(cellNote.noteType) == NoteTypeOption.HURT
                 val chipColor = if (isHurt) FnfHurtDark else laneColor(lane)

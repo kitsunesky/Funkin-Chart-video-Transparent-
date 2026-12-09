@@ -69,6 +69,145 @@
     ctx.restore();
   }
 
+  function evaluateLaneHit(lane, allNotes, timeMs) {
+    var bestHold = null;
+    var bestTap = null;
+    for (var i = 0; i < allNotes.length; i++) {
+      var n = allNotes[i];
+      if (n.lane !== lane) continue;
+      var endMs = n.strumTimeMs + (n.sustainLengthMs || 0);
+      if (n.sustainLengthMs > 10) {
+        if (timeMs >= n.strumTimeMs - 8 && timeMs <= endMs) bestHold = n;
+      } else {
+        var dt = timeMs - n.strumTimeMs;
+        if (dt >= -8 && dt <= 170) bestTap = n;
+      }
+    }
+    var chosen = bestHold || bestTap;
+    if (!chosen) return { isPressed: false, isHolding: false, hitStartMs: 0, isHurt: false };
+    return {
+      isPressed: true,
+      isHolding: Boolean(bestHold),
+      hitStartMs: chosen.strumTimeMs,
+      isHurt: String(chosen.noteType || "").toLowerCase().indexOf("hurt") >= 0
+    };
+  }
+
+  function evaluateLaneSplash(lane, allNotes, timeMs) {
+    var latestNote = null;
+    var activeHold = null;
+    for (var i = 0; i < allNotes.length; i++) {
+      var n = allNotes[i];
+      if (n.lane !== lane) continue;
+      var dt = timeMs - n.strumTimeMs;
+      if (dt >= -8 && dt <= 310) latestNote = n;
+      if (n.sustainLengthMs > 10 && timeMs >= n.strumTimeMs - 8 && timeMs <= n.strumTimeMs + n.sustainLengthMs) {
+        activeHold = n;
+      }
+    }
+    if (latestNote) {
+      return {
+        active: true,
+        progress: Math.max(0, Math.min(1, (timeMs - latestNote.strumTimeMs) / 310)),
+        isHolding: Boolean(activeHold),
+        isHurt: String(latestNote.noteType || "").toLowerCase().indexOf("hurt") >= 0
+      };
+    }
+    if (activeHold) {
+      var cycle = ((Math.max(0, timeMs - activeHold.strumTimeMs) % 150) / 150);
+      return {
+        active: true,
+        progress: Math.max(0, Math.min(1, cycle)),
+        isHolding: true,
+        isHurt: String(activeHold.noteType || "").toLowerCase().indexOf("hurt") >= 0
+      };
+    }
+    return { active: false, progress: 0, isHolding: false, isHurt: false };
+  }
+
+  function evaluateHealthAndCombo(allNotes, timeMs) {
+    var hp = 1.0;
+    var combo = 0;
+    for (var i = 0; i < allNotes.length; i++) {
+      var n = allNotes[i];
+      if (n.strumTimeMs > timeMs) break;
+      var isHurt = String(n.noteType || "").toLowerCase().indexOf("hurt") >= 0;
+      if (n.lane >= 4) {
+        if (isHurt) {
+          hp = Math.max(0.05, hp - 0.28);
+          combo = 0;
+        } else {
+          var holdBonus = n.sustainLengthMs > 10 ? 0.04 * Math.max(0, Math.min(1, (timeMs - n.strumTimeMs) / n.sustainLengthMs)) : 0;
+          hp = Math.min(1.96, hp + 0.045 + holdBonus);
+          combo++;
+        }
+      } else if (hp > 0.3) {
+        hp = Math.max(0.3, hp - 0.015);
+      }
+    }
+    return { hp: hp, combo: combo };
+  }
+
+  function evaluateSongEvents(chart, timeMs) {
+    var zoomAdd = 0;
+    var shakeX = 0;
+    var shakeY = 0;
+    var flashAlpha = 0;
+    var bannerText = null;
+    var evList = chart.events || [];
+
+    for (var i = 0; i < evList.length; i++) {
+      var ev = evList[i];
+      var dt = timeMs - ev.timeMs;
+      if (dt < 0 || dt > 1200) continue;
+      var key = String(ev.eventName || "").toLowerCase();
+      if (key.indexOf("zoom") >= 0 && dt <= 360) {
+        var mag = Math.max(0.01, Math.min(0.25, parseFloat(ev.value1) || 0.04));
+        zoomAdd += mag * (1 - dt / 360) * 2.2;
+      } else if (key.indexOf("flash") >= 0 && dt <= 420) {
+        var baseA = Math.max(0.1, Math.min(1.0, parseFloat(ev.value1) || 0.7));
+        flashAlpha = Math.max(flashAlpha, baseA * (1 - dt / 420));
+      } else if (key.indexOf("shake") >= 0 && dt <= 420) {
+        var amp = Math.max(0.005, Math.min(0.1, parseFloat(ev.value1) || 0.02)) * 320;
+        var dec = 1 - dt / 420;
+        shakeX += Math.sin(timeMs * 0.09) * amp * dec;
+        shakeY += Math.cos(timeMs * 0.11) * amp * dec;
+      }
+      if (dt <= 950) {
+        var extra = [ev.value1, ev.value2].filter(Boolean).join(" / ");
+        bannerText = extra ? ev.eventName.toUpperCase() + ": " + extra : ev.eventName.toUpperCase();
+      }
+    }
+
+    return {
+      camZoom: Math.max(0.95, Math.min(1.28, 1 + zoomAdd)),
+      shakeX: shakeX,
+      shakeY: shakeY,
+      flashAlpha: Math.max(0, Math.min(0.85, flashAlpha)),
+      bannerText: bannerText
+    };
+  }
+
+  function laneGeometry(lane, width, laneSpacing, middlescroll, showOpponent, showPlayer) {
+    var local = lane % 4;
+    var isPlayer = lane >= 4;
+    if (!middlescroll) {
+      var oppCenterX = showPlayer ? width * 0.27 : width * 0.5;
+      var bfCenterX = showOpponent ? width * 0.73 : width * 0.5;
+      var cx = isPlayer ? bfCenterX : oppCenterX;
+      return { x: cx + (local - 1.5) * laneSpacing, scaleMult: 1, alphaMult: 1 };
+    }
+    if (isPlayer) {
+      return { x: width * 0.5 + (local - 1.5) * laneSpacing, scaleMult: 1, alphaMult: 1 };
+    }
+    var oppScale = 0.72;
+    var oppSpacing = laneSpacing * oppScale;
+    var x = local < 2
+      ? width * 0.13 + (local - 0.5) * oppSpacing
+      : width * 0.87 + (local - 2.5) * oppSpacing;
+    return { x: x, scaleMult: oppScale, alphaMult: 0.42 };
+  }
+
   function renderStageFrame(canvas, opts) {
     var ctx = canvas.getContext("2d", { alpha: true });
     var width = canvas.width;
@@ -79,8 +218,11 @@
     var events = opts.modchartEvents || [];
     var timeMs = opts.timeMs || 0;
     var downscroll = Boolean(opts.downscroll);
+    var middlescroll = Boolean(opts.middlescroll);
     var showOpponent = opts.showOpponent !== false;
     var showPlayer = opts.showPlayer !== false;
+    var showHealthBar = opts.showHealthBar !== false;
+    var showSplashes = opts.showSplashes !== false;
     var noteskin = opts.noteskin;
     var skinReady = Boolean(noteskin && noteskin.enabled && noteskin.image && noteskin.atlas);
 
@@ -88,77 +230,68 @@
     var noteRadius = 46 * unitScale;
     var spriteTargetPx = 108 * unitScale;
     var laneSpacing = 112 * unitScale;
-    var strumY = downscroll ? height - 120 * unitScale : 120 * unitScale;
+    var strumY = downscroll ? height - 135 * unitScale : 120 * unitScale;
     var scrollSign = downscroll ? -1 : 1;
     var pxPerMs = 0.45 * Math.max(0.5, chart.speed || 2.4) * unitScale;
 
-    var oppCenterX = showPlayer ? width * 0.27 : width * 0.5;
-    var bfCenterX = showOpponent ? width * 0.73 : width * 0.5;
-
-    function laneBaseX(lane) {
-      var local = lane % 4;
-      var groupCenter = lane < 4 ? oppCenterX : bfCenterX;
-      return groupCenter + (local - 1.5) * laneSpacing;
-    }
-
     var currentStep = chart.timeToStep(timeMs);
     var allNotes = chart.allNotesSorted();
+    var songEffects = evaluateSongEvents(chart, timeMs);
+
+    ctx.save();
+    ctx.translate(width / 2 + songEffects.shakeX * unitScale, height / 2 + songEffects.shakeY * unitScale);
+    ctx.scale(songEffects.camZoom, songEffects.camZoom);
+    ctx.translate(-width / 2, -height / 2);
 
     // 1. Receptors
     for (var lane = 0; lane <= 7; lane++) {
       if (lane < 4 && !showOpponent) continue;
       if (lane >= 4 && !showPlayer) continue;
 
+      var geom = laneGeometry(lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
       var transform = FC.evaluateLaneTransform(lane, timeMs, currentStep, events);
-      if (transform.alpha <= 0.01) continue;
+      var effectiveAlpha = Math.max(0, Math.min(1, transform.alpha * geom.alphaMult));
+      if (effectiveAlpha <= 0.01) continue;
 
       var dirName = DIR_NAMES[lane % 4];
-      var baseX = laneBaseX(lane) + transform.offsetX * unitScale;
+      var baseX = geom.x + transform.offsetX * unitScale;
       var baseY = strumY + transform.offsetY * unitScale;
-
-      var hitActive = false;
-      for (var nIdx = 0; nIdx < allNotes.length; nIdx++) {
-        var nt = allNotes[nIdx];
-        if (nt.lane === lane) {
-          if (Math.abs(nt.strumTimeMs - timeMs) < 95 || (nt.sustainLengthMs > 0 && timeMs >= nt.strumTimeMs && timeMs <= nt.strumTimeMs + nt.sustainLengthMs)) {
-            hitActive = true;
-            break;
-          }
-        }
-      }
+      var hitState = evaluateLaneHit(lane, allNotes, timeMs);
+      var holdPulse = hitState.isHolding ? 1.08 + 0.06 * Math.sin(timeMs * 0.025) : 1.15;
+      var pressScale = hitState.isPressed ? holdPulse : 1.0;
 
       var dirSet = skinReady ? noteskin.atlas.byDirection[dirName] : null;
+      var animTime = hitState.isPressed ? Math.max(0, timeMs - hitState.hitStartMs) : timeMs;
       var receptorSub = null;
       if (skinReady && dirSet) {
-        receptorSub = hitActive
-          ? FC.frameAt(dirSet.confirmReceptor, timeMs) || FC.frameAt(dirSet.pressReceptor, timeMs) || FC.frameAt(dirSet.idleReceptor, timeMs)
+        receptorSub = hitState.isPressed
+          ? FC.frameAt(dirSet.confirmReceptor, animTime) || FC.frameAt(dirSet.pressReceptor, animTime) || FC.frameAt(dirSet.idleReceptor, timeMs)
           : FC.frameAt(dirSet.idleReceptor, timeMs);
       }
 
       if (skinReady && receptorSub) {
-        drawSparrowSprite(ctx, noteskin.image, receptorSub, baseX, baseY, spriteTargetPx, transform.angleDeg, transform.scaleX, transform.scaleY, transform.alpha, false);
+        drawSparrowSprite(ctx, noteskin.image, receptorSub, baseX, baseY, spriteTargetPx * geom.scaleMult * pressScale, transform.angleDeg, transform.scaleX, transform.scaleY, effectiveAlpha, false);
       } else {
         ctx.save();
         ctx.translate(baseX, baseY);
         ctx.rotate(((transform.angleDeg + DIR_ROT_DEG[dirName]) * Math.PI) / 180);
-        var popScale = hitActive ? 1.12 : 1.0;
-        ctx.scale(noteRadius * transform.scaleX * popScale, noteRadius * transform.scaleY * popScale);
+        ctx.scale(noteRadius * geom.scaleMult * transform.scaleX * pressScale, noteRadius * geom.scaleMult * transform.scaleY * pressScale);
 
         drawUnitArrow(ctx, 1.0);
-        ctx.fillStyle = hitActive ? DIR_COLORS[dirName] : "#2B2D3C";
-        ctx.globalAlpha = hitActive ? transform.alpha : transform.alpha * 0.72;
+        ctx.fillStyle = hitState.isPressed ? (hitState.isHurt ? "#FF1E38" : DIR_COLORS[dirName]) : "#2B2D3C";
+        ctx.globalAlpha = hitState.isPressed ? effectiveAlpha : effectiveAlpha * 0.72;
         ctx.fill();
 
-        ctx.strokeStyle = hitActive ? "#FFFFFF" : "#8C92AC";
-        ctx.globalAlpha = transform.alpha;
+        ctx.strokeStyle = hitState.isPressed ? "#FFFFFF" : "#8C92AC";
+        ctx.globalAlpha = effectiveAlpha;
         ctx.lineWidth = 0.14;
         ctx.lineJoin = "round";
         ctx.stroke();
 
-        if (hitActive) {
+        if (hitState.isPressed) {
           drawUnitArrow(ctx, 0.68);
           ctx.fillStyle = "#FFFFFF";
-          ctx.globalAlpha = transform.alpha * 0.45;
+          ctx.globalAlpha = effectiveAlpha * 0.55;
           ctx.fill();
         }
         ctx.restore();
@@ -175,8 +308,10 @@
       var noteEndMs = note.strumTimeMs + (note.sustainLengthMs || 0);
       if (noteEndMs < timeMs - 260 || note.strumTimeMs > timeMs + maxLookAheadMs) continue;
 
+      var nGeom = laneGeometry(note.lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
       var tr = FC.evaluateLaneTransform(note.lane, timeMs, currentStep, events);
-      if (tr.alpha <= 0.01) continue;
+      var effAlpha = Math.max(0, Math.min(1, tr.alpha * nGeom.alphaMult));
+      if (effAlpha <= 0.01) continue;
 
       var dir = DIR_NAMES[note.lane % 4];
       var isHurt = String(note.noteType || "").toLowerCase().indexOf("hurt") >= 0;
@@ -185,31 +320,32 @@
 
       var headTime = Math.max(note.strumTimeMs, timeMs);
       var dyHead = (headTime - timeMs) * pxPerMs * scrollSign;
-      var noteX = laneBaseX(note.lane) + tr.offsetX * unitScale;
+      var noteX = nGeom.x + tr.offsetX * unitScale;
       var noteY = strumY + tr.offsetY * unitScale + dyHead;
       var dirSprites = skinReady ? noteskin.atlas.byDirection[dir] : null;
 
-      // Sustain tail
       if (note.sustainLengthMs > 10 && noteEndMs > timeMs) {
         var tailDy = (noteEndMs - timeMs) * pxPerMs * scrollSign;
         var tailY = strumY + tr.offsetY * unitScale + tailDy;
         var topY = Math.min(noteY, tailY);
         var bottomY = Math.max(noteY, tailY);
+        var totalSpan = Math.max(1, bottomY - topY);
 
         var pieceSub = dirSprites && dirSprites.holdPiece.length ? dirSprites.holdPiece[0] : null;
         var endSub = dirSprites && dirSprites.holdEnd.length ? dirSprites.holdEnd[0] : null;
 
         if (skinReady && pieceSub) {
-          var holdW = 34 * unitScale * tr.scaleX;
+          var holdW = 36 * unitScale * nGeom.scaleMult * tr.scaleX;
           var halfW = holdW / 2;
-          var endCapH = endSub ? (endSub.height / Math.max(1, endSub.width)) * holdW : 0;
+          var rawEndH = endSub ? (endSub.height / Math.max(1, endSub.width)) * holdW : 0;
+          var endCapH = Math.min(rawEndH, totalSpan);
           var bodyTop = downscroll ? topY + endCapH : topY;
           var bodyBottom = downscroll ? bottomY : Math.max(bodyTop, bottomY - endCapH);
 
           ctx.save();
-          ctx.globalAlpha = tr.alpha * 0.85;
+          ctx.globalAlpha = effAlpha * 0.88;
           if (isHurt) ctx.filter = "hue-rotate(-45deg) saturate(1.9) brightness(0.75)";
-          if (bodyBottom > bodyTop) {
+          if (bodyBottom > bodyTop + 1) {
             ctx.drawImage(noteskin.image, pieceSub.x, pieceSub.y, pieceSub.width, pieceSub.height, noteX - halfW, bodyTop, holdW, bodyBottom - bodyTop);
           }
           if (endSub && endCapH > 1) {
@@ -225,47 +361,53 @@
           }
           ctx.restore();
         } else {
-          var halfHoldW = 14 * unitScale * tr.scaleX;
+          var halfHoldW = 16 * unitScale * nGeom.scaleMult * tr.scaleX;
           ctx.save();
           drawRoundedRect(ctx, noteX - halfHoldW, topY, halfHoldW * 2, Math.max(4, bottomY - topY), halfHoldW);
           ctx.fillStyle = mainColor;
-          ctx.globalAlpha = tr.alpha * 0.68;
+          ctx.globalAlpha = effAlpha * 0.76;
           ctx.fill();
+
+          drawRoundedRect(ctx, noteX - halfHoldW * 0.4, topY + 2, halfHoldW * 0.8, Math.max(2, bottomY - topY - 4), halfHoldW * 0.4);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.globalAlpha = effAlpha * 0.35;
+          ctx.fill();
+
+          drawRoundedRect(ctx, noteX - halfHoldW, topY, halfHoldW * 2, Math.max(4, bottomY - topY), halfHoldW);
           ctx.strokeStyle = edgeColor;
-          ctx.globalAlpha = tr.alpha * 0.75;
-          ctx.lineWidth = 3 * unitScale;
+          ctx.globalAlpha = effAlpha * 0.82;
+          ctx.lineWidth = 2.5 * unitScale;
           ctx.stroke();
           ctx.restore();
         }
       }
 
-      // Tap note head
-      if (note.strumTimeMs >= timeMs - 85) {
+      if (note.strumTimeMs >= timeMs - 15) {
         var rawNoteDy = (note.strumTimeMs - timeMs) * pxPerMs * scrollSign;
         var headY = strumY + tr.offsetY * unitScale + rawNoteDy;
         var noteSub = skinReady && dirSprites ? FC.frameAt(dirSprites.noteArrow, timeMs) : null;
 
         if (skinReady && noteSub) {
-          drawSparrowSprite(ctx, noteskin.image, noteSub, noteX, headY, spriteTargetPx, tr.angleDeg, tr.scaleX, tr.scaleY, tr.alpha, isHurt);
+          drawSparrowSprite(ctx, noteskin.image, noteSub, noteX, headY, spriteTargetPx * nGeom.scaleMult, tr.angleDeg, tr.scaleX, tr.scaleY, effAlpha, isHurt);
         } else {
           ctx.save();
           ctx.translate(noteX, headY);
           ctx.rotate(((tr.angleDeg + DIR_ROT_DEG[dir]) * Math.PI) / 180);
-          ctx.scale(noteRadius * tr.scaleX, noteRadius * tr.scaleY);
+          ctx.scale(noteRadius * nGeom.scaleMult * tr.scaleX, noteRadius * nGeom.scaleMult * tr.scaleY);
 
           drawUnitArrow(ctx, 1.0);
           ctx.fillStyle = mainColor;
-          ctx.globalAlpha = tr.alpha;
+          ctx.globalAlpha = effAlpha;
           ctx.fill();
 
           drawUnitArrow(ctx, 0.68);
           ctx.fillStyle = "#FFFFFF";
-          ctx.globalAlpha = tr.alpha * 0.32;
+          ctx.globalAlpha = effAlpha * 0.36;
           ctx.fill();
 
           drawUnitArrow(ctx, 1.0);
           ctx.strokeStyle = edgeColor;
-          ctx.globalAlpha = tr.alpha;
+          ctx.globalAlpha = effAlpha;
           ctx.lineWidth = 0.14;
           ctx.lineJoin = "round";
           ctx.stroke();
@@ -273,6 +415,129 @@
         }
       }
     }
+
+    // 3. Note Splashes & Hold Sparks
+    if (showSplashes) {
+      for (var sl = 0; sl <= 7; sl++) {
+        if (sl < 4 && !showOpponent) continue;
+        if (sl >= 4 && !showPlayer) continue;
+
+        var splash = evaluateLaneSplash(sl, allNotes, timeMs);
+        if (!splash.active) continue;
+
+        var sGeom = laneGeometry(sl, width, laneSpacing, middlescroll, showOpponent, showPlayer);
+        var sTr = FC.evaluateLaneTransform(sl, timeMs, currentStep, events);
+        var sAlpha = Math.max(0, Math.min(1, sTr.alpha * sGeom.alphaMult));
+        if (sAlpha <= 0.01) continue;
+
+        var scx = sGeom.x + sTr.offsetX * unitScale;
+        var scy = strumY + sTr.offsetY * unitScale;
+        var sColor = splash.isHurt ? "#FF1E38" : DIR_COLORS[DIR_NAMES[sl % 4]];
+        var p = splash.progress;
+        var fade = Math.max(0, 1 - p) * sAlpha;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(scx, scy, (36 + p * 54) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
+        ctx.strokeStyle = sColor;
+        ctx.globalAlpha = fade * 0.85;
+        ctx.lineWidth = 8 * (1 - p * 0.7) * unitScale;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(scx, scy, (28 + p * 18) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.globalAlpha = fade * 0.55;
+        ctx.fill();
+
+        var sparkCount = 6;
+        var dist = (24 + p * 68) * unitScale * sGeom.scaleMult;
+        var sparkR = 8.5 * (1 - p * 0.55) * unitScale * sGeom.scaleMult;
+        for (var k = 0; k < sparkCount; k++) {
+          var ang = k * ((Math.PI * 2) / sparkCount) + sl * 0.4 + (splash.isHolding ? p * 1.2 : 0);
+          ctx.beginPath();
+          ctx.arc(scx + Math.cos(ang) * dist, scy + Math.sin(ang) * dist, sparkR, 0, Math.PI * 2);
+          ctx.fillStyle = k % 2 === 0 ? sColor : "#FFFFFF";
+          ctx.globalAlpha = fade;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+
+    // 4. Optional 2021 FNF Health Bar & Icons
+    if (showHealthBar) {
+      var stats = evaluateHealthAndCombo(allNotes, timeMs);
+      var barW = Math.min(560 * unitScale, width * 0.6);
+      var barH = 18 * unitScale;
+      var centerX = width / 2;
+      var barY = downscroll ? 48 * unitScale : height - 54 * unitScale;
+      var barLeft = centerX - barW / 2;
+      var oppRatio = Math.max(0.03, Math.min(0.97, 1 - stats.hp / 2));
+      var oppW = barW * oppRatio;
+      var splitX = barLeft + oppW;
+
+      ctx.save();
+      drawRoundedRect(ctx, barLeft - 4 * unitScale, barY - 4 * unitScale, barW + 8 * unitScale, barH + 8 * unitScale, 6 * unitScale);
+      ctx.fillStyle = "#000000";
+      ctx.fill();
+
+      ctx.fillStyle = "#AF66CE";
+      ctx.fillRect(barLeft, barY, oppW, barH);
+      ctx.fillStyle = "#31B0D1";
+      ctx.fillRect(splitX, barY, barW - oppW, barH);
+
+      var beatMs = 60000 / Math.max(1, chart.effectiveBpmAt(timeMs));
+      var beatFrac = (timeMs % beatMs) / beatMs;
+      var pulse = 1 + 0.16 * Math.max(0, 1 - beatFrac);
+      var iconR = 22 * unitScale * pulse;
+      var iconY = barY + barH / 2;
+
+      ctx.beginPath();
+      ctx.arc(splitX - 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = "#AF66CE";
+      ctx.fill();
+      ctx.lineWidth = 3 * unitScale;
+      ctx.strokeStyle = "#000000";
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(splitX + 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = "#31B0D1";
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#000000";
+      ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(String(chart.player2 || "DAD").slice(0, 3).toUpperCase(), splitX - 24 * unitScale, iconY + 5 * unitScale);
+      ctx.fillText(String(chart.player1 || "BF").slice(0, 3).toUpperCase(), splitX + 24 * unitScale, iconY + 5 * unitScale);
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold " + Math.round(14 * unitScale) + "px monospace";
+      ctx.fillText("HP: " + Math.round(stats.hp * 50) + "%   |   COMBO: " + stats.combo, centerX, barY + barH + 22 * unitScale);
+      ctx.restore();
+    }
+
+    // 5. Event Camera Flash & Banner
+    if (songEffects.flashAlpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255," + songEffects.flashAlpha + ")";
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+    if (songEffects.bannerText) {
+      ctx.save();
+      ctx.fillStyle = "#FFE600";
+      ctx.font = "bold " + Math.round(20 * unitScale) + "px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(songEffects.bannerText, width / 2, downscroll ? height - 28 * unitScale : 36 * unitScale);
+      ctx.restore();
+    }
+
+    return songEffects;
   }
 
   function renderNoteskinPreview(canvas, noteskin) {

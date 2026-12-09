@@ -129,6 +129,17 @@
       });
     });
 
+    var codenameEvents = (Array.isArray(root.events) ? root.events : []).map(function (ev) {
+      var params = Array.isArray(ev.params) ? ev.params : [];
+      return {
+        id: FC.nextId(),
+        timeMs: Number(ev.time != null ? ev.time : (ev.t || 0)),
+        eventName: String(ev.name || ev.e || "Custom Event"),
+        value1: params[0] != null ? String(params[0]) : "",
+        value2: params[1] != null ? String(params[1]) : ""
+      };
+    }).sort(function (a, b) { return a.timeMs - b.timeMs; });
+
     return FC.makeChartHelpers({
       songName: root.song || root.songName || "Codename Chart",
       bpm: bpm,
@@ -141,7 +152,8 @@
       sourceEngine: "CODENAME",
       activeDifficulty: "hard",
       availableDifficulties: ["hard"],
-      sections: sliceNotesIntoSections(collected, bpm)
+      sections: sliceNotesIntoSections(collected, bpm),
+      events: codenameEvents
     });
   }
 
@@ -181,6 +193,17 @@
     var verStr = String(root.version || "");
     var isPSlice = Object.prototype.hasOwnProperty.call(root, "song") || verStr.toLowerCase().indexOf("p") >= 0;
 
+    var vsliceEvents = (Array.isArray(root.events) ? root.events : []).map(function (ev) {
+      var v = ev.v && typeof ev.v === "object" ? ev.v : {};
+      return {
+        id: FC.nextId(),
+        timeMs: Number(ev.t || 0),
+        eventName: String(ev.e || "Add Camera Zoom"),
+        value1: String(v.value1 != null ? v.value1 : (v.target || v.num || (typeof ev.v === "string" ? ev.v : ""))),
+        value2: String(v.value2 != null ? v.value2 : (v.char || ""))
+      };
+    }).sort(function (a, b) { return a.timeMs - b.timeMs; });
+
     return FC.makeChartHelpers({
       songName: (metadata && metadata.songName) || root.songName || root.song || "V-Slice Chart",
       bpm: bpm,
@@ -193,7 +216,8 @@
       sourceEngine: isPSlice ? "P_SLICE" : "V_SLICE",
       activeDifficulty: chosenDiff,
       availableDifficulties: diffs,
-      sections: sliceNotesIntoSections(notes, bpm)
+      sections: sliceNotesIntoSections(notes, bpm),
+      events: vsliceEvents
     });
   }
 
@@ -279,6 +303,24 @@
       sections.push({ index: 0, sectionBeats: 4, lengthInSteps: 16, mustHitSection: true, changeBpm: false, bpm: bpm, altAnim: false, notes: [] });
     }
 
+    var rawEvents = Array.isArray(songObj.events) ? songObj.events : (Array.isArray(root.events) ? root.events : []);
+    var parsedEvents = [];
+    rawEvents.forEach(function (pair) {
+      if (!Array.isArray(pair) || pair.length < 2 || !Array.isArray(pair[1])) return;
+      var t = Number(pair[0] || 0);
+      pair[1].forEach(function (sub) {
+        if (!Array.isArray(sub) || !sub[0]) return;
+        parsedEvents.push({
+          id: FC.nextId(),
+          timeMs: t,
+          eventName: String(sub[0]),
+          value1: sub[1] != null ? String(sub[1]) : "",
+          value2: sub[2] != null ? String(sub[2]) : ""
+        });
+      });
+    });
+    parsedEvents.sort(function (a, b) { return a.timeMs - b.timeMs; });
+
     return FC.makeChartHelpers({
       songName: songName,
       bpm: bpm,
@@ -291,7 +333,8 @@
       sourceEngine: detected,
       activeDifficulty: "hard",
       availableDifficulties: ["hard"],
-      sections: sections
+      sections: sections,
+      events: parsedEvents
     });
   }
 
@@ -323,7 +366,10 @@
       if (n.noteType) obj.k = n.noteType;
       return obj;
     });
-    return JSON.stringify({ version: "2.0.0", scrollSpeed: speedObj, events: [], notes: notesMap }, null, 2);
+    var vEvents = (chart.events || []).slice().sort(function (a, b) { return a.timeMs - b.timeMs; }).map(function (ev) {
+      return { t: Number(ev.timeMs.toFixed(3)), e: ev.eventName, v: { value1: ev.value1 || "", value2: ev.value2 || "" } };
+    });
+    return JSON.stringify({ version: "2.0.0", scrollSpeed: speedObj, events: vEvents, notes: notesMap }, null, 2);
   }
 
   function exportVSliceMetadataJson(chart) {
@@ -359,6 +405,9 @@
         };
       });
     }
+    var cnEvents = (chart.events || []).slice().sort(function (a, b) { return a.timeMs - b.timeMs; }).map(function (ev) {
+      return { time: Number(ev.timeMs.toFixed(3)), name: ev.eventName, params: [ev.value1 || "", ev.value2 || ""] };
+    });
     return JSON.stringify({
       codenameChart: true,
       song: chart.songName,
@@ -370,7 +419,7 @@
         { type: 0, position: "opponent", characters: [chart.player2], notes: mapNotes(allNotes.filter(function (n) { return n.lane < 4; })) },
         { type: 1, position: "boyfriend", characters: [chart.player1], notes: mapNotes(allNotes.filter(function (n) { return n.lane >= 4; })) }
       ],
-      events: []
+      events: cnEvents
     }, null, 2);
   }
 
@@ -426,7 +475,15 @@
       outSec.altAnim = sec.altAnim;
       return outSec;
     });
-    song.events = [];
+    var evMap = {};
+    (chart.events || []).slice().sort(function (a, b) { return a.timeMs - b.timeMs; }).forEach(function (ev) {
+      var tKey = String(Number(ev.timeMs.toFixed(3)));
+      if (!evMap[tKey]) evMap[tKey] = [];
+      evMap[tKey].push([ev.eventName, ev.value1 || "", ev.value2 || ""]);
+    });
+    song.events = Object.keys(evMap).map(function (tKey) {
+      return [Number(tKey), evMap[tKey]];
+    });
     return JSON.stringify({ song: song, format: formatTags[targetEngine] || "psych_v1" }, null, 2);
   }
 

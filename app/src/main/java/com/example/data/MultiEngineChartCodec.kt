@@ -4,6 +4,7 @@ import com.example.model.FnfChart
 import com.example.model.FnfEngineFormat
 import com.example.model.FnfNote
 import com.example.model.FnfSection
+import com.example.model.FnfSongEvent
 import com.example.model.ModchartEvent
 import java.util.Locale
 import kotlin.math.ceil
@@ -296,6 +297,16 @@ object MultiEngineChartCodec {
       }
     }
 
+    val codenameEvents = root["events"].asList().orEmpty().mapNotNull { item ->
+      val obj = item.asObj() ?: return@mapNotNull null
+      val t = obj.dbl("time", obj.dbl("t", 0.0))
+      val name = obj.str("name", obj.str("e", "Custom Event"))
+      val params = obj["params"].asList().orEmpty()
+      val v1 = params.getOrNull(0)?.toString() ?: ""
+      val v2 = params.getOrNull(1)?.toString() ?: ""
+      FnfSongEvent(timeMs = t, eventName = name, value1 = v1, value2 = v2)
+    }.sortedBy { it.timeMs }
+
     val sections = sliceNotesIntoSections(collectedNotes, bpm)
     return FnfChart(
       songName = root.str("song", root.str("songName", "Codename Chart")),
@@ -308,6 +319,7 @@ object MultiEngineChartCodec {
       stage = stage,
       sourceEngine = FnfEngineFormat.CODENAME,
       sections = sections,
+      events = codenameEvents,
     )
   }
 
@@ -350,6 +362,16 @@ object MultiEngineChartCodec {
       )
     }.sortedBy { it.strumTimeMs }
 
+    val vsliceEvents = root["events"].asList().orEmpty().mapNotNull { item ->
+      val obj = item.asObj() ?: return@mapNotNull null
+      val t = obj.dbl("t", 0.0)
+      val name = obj.str("e", "Add Camera Zoom")
+      val vObj = obj["v"].asObj()
+      val v1 = vObj?.str("value1", vObj.str("target", vObj.str("num", ""))) ?: (obj["v"]?.toString() ?: "")
+      val v2 = vObj?.str("value2", vObj.str("char", "")) ?: ""
+      FnfSongEvent(timeMs = t, eventName = name, value1 = v1, value2 = v2)
+    }.sortedBy { it.timeMs }
+
     val sections = sliceNotesIntoSections(notes, bpm)
     val versionStr = root.str("version", "")
     val isPSlice = root.containsKey("song") || versionStr.contains("p", ignoreCase = true)
@@ -367,6 +389,7 @@ object MultiEngineChartCodec {
       activeDifficulty = chosenDiff,
       availableDifficulties = diffs,
       sections = sections,
+      events = vsliceEvents,
     )
   }
 
@@ -472,6 +495,22 @@ object MultiEngineChartCodec {
       )
     }
 
+    val parsedEvents = mutableListOf<FnfSongEvent>()
+    val rawEvents = (songObj["events"].asList() ?: root["events"].asList()).orEmpty()
+    for (evItem in rawEvents) {
+      val pair = evItem.asList() ?: continue
+      if (pair.size < 2) continue
+      val evTime = (pair[0] as? Number)?.toDouble() ?: 0.0
+      val subList = pair[1].asList() ?: continue
+      for (subItem in subList) {
+        val sub = subItem.asList() ?: continue
+        val evName = sub.getOrNull(0)?.toString() ?: continue
+        val v1 = sub.getOrNull(1)?.toString() ?: ""
+        val v2 = sub.getOrNull(2)?.toString() ?: ""
+        parsedEvents.add(FnfSongEvent(timeMs = evTime, eventName = evName, value1 = v1, value2 = v2))
+      }
+    }
+
     if (parsedSections.isEmpty()) {
       parsedSections.add(FnfSection(index = 0, bpm = bpm))
     }
@@ -487,6 +526,7 @@ object MultiEngineChartCodec {
       stage = stage,
       sourceEngine = detectedEngine,
       sections = parsedSections,
+      events = parsedEvents.sortedBy { it.timeMs },
     )
   }
 
@@ -549,13 +589,23 @@ object MultiEngineChartCodec {
   fun exportVSliceChartJson(chart: FnfChart): String {
     val diff = chart.activeDifficulty.ifBlank { "hard" }
     val allNotes = chart.allNotesSorted()
+    val sortedEvents = chart.events.sortedBy { it.timeMs }
     val sb = StringBuilder()
     sb.appendLine("{")
     sb.appendLine("  \"version\": \"2.0.0\",")
     sb.appendLine("  \"scrollSpeed\": {")
     sb.appendLine("    \"$diff\": ${formatNum(chart.speed.toDouble())}")
     sb.appendLine("  },")
-    sb.appendLine("  \"events\": [],")
+    if (sortedEvents.isEmpty()) {
+      sb.appendLine("  \"events\": [],")
+    } else {
+      sb.appendLine("  \"events\": [")
+      sortedEvents.forEachIndexed { idx, ev ->
+        val comma = if (idx < sortedEvents.lastIndex) "," else ""
+        sb.appendLine("    { \"t\": ${formatNum(ev.timeMs)}, \"e\": \"${escapeJson(ev.eventName)}\", \"v\": { \"value1\": \"${escapeJson(ev.value1)}\", \"value2\": \"${escapeJson(ev.value2)}\" } }$comma")
+      }
+      sb.appendLine("  ],")
+    }
     sb.appendLine("  \"notes\": {")
     sb.appendLine("    \"$diff\": [")
     allNotes.forEachIndexed { idx, note ->
@@ -639,7 +689,17 @@ object MultiEngineChartCodec {
       appendLine("      ]")
       appendLine("    }")
       appendLine("  ],")
-      appendLine("  \"events\": []")
+      val sortedEvents = chart.events.sortedBy { it.timeMs }
+      if (sortedEvents.isEmpty()) {
+        appendLine("  \"events\": []")
+      } else {
+        appendLine("  \"events\": [")
+        sortedEvents.forEachIndexed { idx, ev ->
+          val comma = if (idx < sortedEvents.lastIndex) "," else ""
+          appendLine("    { \"time\": ${formatNum(ev.timeMs)}, \"name\": \"${escapeJson(ev.eventName)}\", \"params\": [\"${escapeJson(ev.value1)}\", \"${escapeJson(ev.value2)}\"] }$comma")
+        }
+        appendLine("  ]")
+      }
       append("}")
     }
   }
@@ -703,7 +763,21 @@ object MultiEngineChartCodec {
     }
 
     sb.appendLine("    ],")
-    sb.appendLine("    \"events\": []")
+    val groupedEvents = chart.events.sortedBy { it.timeMs }.groupBy { it.timeMs }
+    if (groupedEvents.isEmpty()) {
+      sb.appendLine("    \"events\": []")
+    } else {
+      sb.appendLine("    \"events\": [")
+      val entries = groupedEvents.entries.toList()
+      entries.forEachIndexed { gIdx, (timeMs, evList) ->
+        val subItems = evList.joinToString(", ") { ev ->
+          "[\"${escapeJson(ev.eventName)}\", \"${escapeJson(ev.value1)}\", \"${escapeJson(ev.value2)}\"]"
+        }
+        val comma = if (gIdx < entries.lastIndex) "," else ""
+        sb.appendLine("      [${formatNum(timeMs)}, [$subItems]]$comma")
+      }
+      sb.appendLine("    ]")
+    }
     val formatTag = when (engine) {
       FnfEngineFormat.P_SLICE -> "p_slice_v1"
       FnfEngineFormat.NIGHTMARE -> "nightmare_v1"

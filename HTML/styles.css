@@ -225,8 +225,8 @@ html, body {
 
 .fc-tab {
   flex: 1;
-  min-width: 78px;
-  padding: 11px 8px;
+  min-width: 68px;
+  padding: 11px 6px;
   background: transparent;
   border: none;
   border-bottom: 3px solid transparent;

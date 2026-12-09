@@ -67,6 +67,24 @@ enum class FnfEngineFormat(val label: String, val shortLabel: String) {
   NIGHTMARE("Nightmare Engine", "Nightmare"),
 }
 
+data class FnfSongEvent(
+  val id: String = UUID.randomUUID().toString(),
+  val timeMs: Double,
+  val eventName: String,
+  val value1: String = "",
+  val value2: String = "",
+)
+
+enum class FnfEventPreset(val eventName: String, val defaultVal1: String, val defaultVal2: String) {
+  ADD_CAMERA_ZOOM("Add Camera Zoom", "0.03", "0.04"),
+  HEY("Hey!", "Both", ""),
+  PLAY_ANIMATION("Play Animation", "hey", "bf"),
+  CAMERA_FLASH("Camera Flash", "1.0", "FFFFFF"),
+  SCREEN_SHAKE("Screen Shake", "0.02", "0.35"),
+  CHANGE_CHARACTER("Change Character", "dad", "pico"),
+  SET_GF_SPEED("Set GF Speed", "2", ""),
+}
+
 data class FnfChart(
   val songName: String = "Fresh Beat",
   val bpm: Float = 120f,
@@ -80,6 +98,7 @@ data class FnfChart(
   val activeDifficulty: String = "hard",
   val availableDifficulties: List<String> = listOf("hard"),
   val sections: List<FnfSection> = emptyList(),
+  val events: List<FnfSongEvent> = emptyList(),
 ) {
   fun allNotesSorted(): List<FnfNote> =
     sections.flatMap { it.notes }.sortedBy { it.strumTimeMs }
@@ -274,9 +293,10 @@ enum class ExportResolution(val label: String, val width: Int, val height: Int) 
 
 enum class ChartWorkspaceTab(val label: String) {
   GRID("Grid"),
-  MODCHART("Modchart"),
-  NOTESKIN("Noteskin"),
-  SECTION("Section"),
+  EVENTS("Events"),
+  MODCHART("Mods"),
+  NOTESKIN("Skin"),
+  SECTION("Sec"),
   SONG("Song"),
   EXPORT("Export"),
 }

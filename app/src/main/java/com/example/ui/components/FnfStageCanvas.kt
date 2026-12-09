@@ -35,15 +35,19 @@ import com.example.modchart.ModchartEngine
 import com.example.model.CustomNoteskin
 import com.example.model.FnfChart
 import com.example.model.FnfDirection
+import com.example.model.FnfNote
 import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
 import com.example.model.SparrowSubTexture
 import com.example.render.FnfNotePalette
+import com.example.render.StageEvaluator
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
 import com.example.ui.theme.FnfCheckerSubtleA
 import com.example.ui.theme.FnfCheckerSubtleB
 import com.example.ui.theme.FnfCyan
+import com.example.ui.theme.FnfHealthBf
+import com.example.ui.theme.FnfHealthOpp
 import com.example.ui.theme.FnfHurtDark
 import com.example.ui.theme.FnfMagenta
 import com.example.ui.theme.FnfNoteDown
@@ -54,8 +58,11 @@ import com.example.ui.theme.FnfReceptorFill
 import com.example.ui.theme.FnfReceptorStroke
 import com.example.ui.theme.FnfRed
 import com.example.ui.theme.FnfTextMuted
-import kotlin.math.abs
+import com.example.ui.theme.FnfYellow
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private fun directionComposeColor(dir: FnfDirection): Color =
   when (dir) {
@@ -74,6 +81,9 @@ fun FnfStageCanvas(
   showOpponent: Boolean,
   showPlayer: Boolean,
   showTransparencyGrid: Boolean,
+  middlescroll: Boolean = false,
+  showHealthBar: Boolean = true,
+  showSplashes: Boolean = true,
   noteskin: CustomNoteskin? = null,
   modifier: Modifier = Modifier,
 ) {
@@ -106,6 +116,8 @@ fun FnfStageCanvas(
     )
   }
   val allNotes = remember(chart) { chart.allNotesSorted() }
+  val songEffects = StageEvaluator.evaluateSongEvents(chart, currentTimeMs)
+  val hpAndCombo = if (showHealthBar) StageEvaluator.evaluateHealthAndCombo(allNotes, currentTimeMs) else null
 
   Box(
     modifier = modifier
@@ -137,234 +149,352 @@ fun FnfStageCanvas(
       val noteRadius = 46f * unitScale
       val spriteTargetPx = 108f * unitScale
       val laneSpacing = 112f * unitScale
-      val strumY = if (downscroll) h - 92f * unitScale else 92f * unitScale
+      val strumY = if (downscroll) h - 102f * unitScale else 92f * unitScale
       val scrollSign = if (downscroll) -1f else 1f
       val pxPerMs = 0.45f * chart.speed.coerceAtLeast(0.5f) * unitScale
-
-      val oppCenterX = if (showPlayer) w * 0.27f else w * 0.5f
-      val bfCenterX = if (showOpponent) w * 0.73f else w * 0.5f
-
-      fun laneBaseX(lane: Int): Float {
-        val local = lane % 4
-        val groupCenter = if (lane < 4) oppCenterX else bfCenterX
-        return groupCenter + (local - 1.5f) * laneSpacing
-      }
 
       val currentStep = chart.timeToStep(currentTimeMs)
       val skinImg = if (noteskin?.isReady == true) noteskin.imageBitmap else null
 
-      // 1. Receptors
-      for (lane in 0..7) {
-        if (lane < 4 && !showOpponent) continue
-        if (lane >= 4 && !showPlayer) continue
+      withTransform({
+        translate(w / 2f + songEffects.shakeX * unitScale, h / 2f + songEffects.shakeY * unitScale)
+        scale(songEffects.camZoom, songEffects.camZoom, Offset.Zero)
+        translate(-w / 2f, -h / 2f)
+      }) {
+        // 1. Receptors
+        for (lane in 0..7) {
+          if (lane < 4 && !showOpponent) continue
+          if (lane >= 4 && !showPlayer) continue
 
-        val transform = ModchartEngine.evaluateLaneTransform(lane, currentTimeMs, currentStep, events)
-        if (transform.alpha <= 0.01f) continue
-
-        val dir = FnfDirection.fromLane(lane)
-        val baseX = laneBaseX(lane) + transform.offsetX * unitScale
-        val baseY = strumY + transform.offsetY * unitScale
-
-        val hitActive = allNotes.any {
-          it.lane == lane &&
-            (abs(it.strumTimeMs - currentTimeMs) < 95.0 ||
-              (it.sustainLengthMs > 0.0 &&
-                currentTimeMs >= it.strumTimeMs &&
-                currentTimeMs <= it.strumTimeMs + it.sustainLengthMs))
-        }
-
-        val dirSet = noteskin?.spriteSetFor(dir)
-        val receptorSub = if (skinImg != null && dirSet != null) {
-          if (hitActive) {
-            noteskin.frameAt(dirSet.confirmReceptor, currentTimeMs)
-              ?: noteskin.frameAt(dirSet.pressReceptor, currentTimeMs)
-              ?: noteskin.frameAt(dirSet.idleReceptor, currentTimeMs)
-          } else {
-            noteskin.frameAt(dirSet.idleReceptor, currentTimeMs)
-          }
-        } else {
-          null
-        }
-
-        if (skinImg != null && receptorSub != null) {
-          drawSparrowSpriteCompose(
-            sheet = skinImg,
-            sub = receptorSub,
-            cx = baseX,
-            cy = baseY,
-            targetSize = spriteTargetPx,
-            angleDeg = transform.angleDeg,
-            scaleX = transform.scaleX,
-            scaleY = transform.scaleY,
-            alpha = transform.alpha,
-            colorFilter = null,
+          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+            lane = lane,
+            width = w,
+            laneSpacing = laneSpacing,
+            middlescroll = middlescroll,
+            showOpponent = showOpponent,
+            showPlayer = showPlayer,
           )
-        } else {
-          val dirColor = directionComposeColor(dir)
-          val popScale = if (hitActive) 1.12f else 1f
-          withTransform({
-            translate(baseX, baseY)
-            rotate(transform.angleDeg + FnfNotePalette.rotationForDirection(dir), Offset.Zero)
-            scale(
-              noteRadius * transform.scaleX * popScale,
-              noteRadius * transform.scaleY * popScale,
-              Offset.Zero,
+
+          val transform = ModchartEngine.evaluateLaneTransform(lane, currentTimeMs, currentStep, events)
+          val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
+          if (effectiveAlpha <= 0.01f) continue
+
+          val dir = FnfDirection.fromLane(lane)
+          val baseX = laneX + transform.offsetX * unitScale
+          val baseY = strumY + transform.offsetY * unitScale
+          val hitState = StageEvaluator.evaluateLaneHit(lane, allNotes, currentTimeMs)
+          val holdPulse = if (hitState.isHolding) 1.08f + 0.06f * sin((currentTimeMs * 0.025).toFloat()) else 1.15f
+          val pressScale = if (hitState.isPressed) holdPulse else 1f
+
+          val dirSet = noteskin?.spriteSetFor(dir)
+          val animTime = if (hitState.isPressed) (currentTimeMs - hitState.hitStartMs).coerceAtLeast(0.0) else currentTimeMs
+          val receptorSub = if (skinImg != null && dirSet != null) {
+            if (hitState.isPressed) {
+              noteskin.frameAt(dirSet.confirmReceptor, animTime)
+                ?: noteskin.frameAt(dirSet.pressReceptor, animTime)
+                ?: noteskin.frameAt(dirSet.idleReceptor, currentTimeMs)
+            } else {
+              noteskin.frameAt(dirSet.idleReceptor, currentTimeMs)
+            }
+          } else {
+            null
+          }
+
+          if (skinImg != null && receptorSub != null) {
+            drawSparrowSpriteCompose(
+              sheet = skinImg,
+              sub = receptorSub,
+              cx = baseX,
+              cy = baseY,
+              targetSize = spriteTargetPx * laneScaleMult * pressScale,
+              angleDeg = transform.angleDeg,
+              scaleX = transform.scaleX,
+              scaleY = transform.scaleY,
+              alpha = effectiveAlpha,
+              colorFilter = null,
             )
-          }) {
-            drawPath(
-              path = arrowPath,
-              color = if (hitActive) dirColor else FnfReceptorFill,
-              alpha = if (hitActive) transform.alpha else transform.alpha * 0.72f,
-            )
-            drawPath(
-              path = arrowPath,
-              color = if (hitActive) Color.White else FnfReceptorStroke,
-              alpha = transform.alpha,
-              style = Stroke(width = 0.14f),
-            )
-            if (hitActive) {
+          } else {
+            val dirColor = if (hitState.isHurt) FnfRed else directionComposeColor(dir)
+            withTransform({
+              translate(baseX, baseY)
+              rotate(transform.angleDeg + FnfNotePalette.rotationForDirection(dir), Offset.Zero)
+              scale(
+                noteRadius * laneScaleMult * transform.scaleX * pressScale,
+                noteRadius * laneScaleMult * transform.scaleY * pressScale,
+                Offset.Zero,
+              )
+            }) {
               drawPath(
-                path = innerPath,
-                color = Color.White,
-                alpha = transform.alpha * 0.45f,
+                path = arrowPath,
+                color = if (hitState.isPressed) dirColor else FnfReceptorFill,
+                alpha = if (hitState.isPressed) effectiveAlpha else effectiveAlpha * 0.72f,
+              )
+              drawPath(
+                path = arrowPath,
+                color = if (hitState.isPressed) Color.White else FnfReceptorStroke,
+                alpha = effectiveAlpha,
+                style = Stroke(width = 0.14f),
+              )
+              if (hitState.isPressed) {
+                drawPath(
+                  path = innerPath,
+                  color = Color.White,
+                  alpha = effectiveAlpha * 0.55f,
+                )
+              }
+            }
+          }
+        }
+
+        // 2. Notes & Hold Sustains
+        val maxLookAheadMs = (h / pxPerMs) + 600.0
+        for (note in allNotes) {
+          if (note.lane < 4 && !showOpponent) continue
+          if (note.lane >= 4 && !showPlayer) continue
+
+          val noteEndMs = note.strumTimeMs + note.sustainLengthMs
+          if (noteEndMs < currentTimeMs - 260.0 || note.strumTimeMs > currentTimeMs + maxLookAheadMs) {
+            continue
+          }
+
+          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+            lane = note.lane,
+            width = w,
+            laneSpacing = laneSpacing,
+            middlescroll = middlescroll,
+            showOpponent = showOpponent,
+            showPlayer = showPlayer,
+          )
+
+          val transform =
+            ModchartEngine.evaluateLaneTransform(note.lane, currentTimeMs, currentStep, events)
+          val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
+          if (effectiveAlpha <= 0.01f) continue
+
+          val dir = note.direction
+          val isHurt = NoteTypeOption.fromRaw(note.noteType) == NoteTypeOption.HURT
+          val mainColor = if (isHurt) FnfHurtDark else directionComposeColor(dir)
+          val edgeColor = if (isHurt) FnfRed else Color.Black
+
+          val headTime = maxOf(note.strumTimeMs, currentTimeMs)
+          val dyHead = (headTime - currentTimeMs).toFloat() * pxPerMs * scrollSign
+          val noteX = laneX + transform.offsetX * unitScale
+          val noteY = strumY + transform.offsetY * unitScale + dyHead
+
+          val dirSet = noteskin?.spriteSetFor(dir)
+
+          if (note.sustainLengthMs > 10.0 && noteEndMs > currentTimeMs) {
+            val tailDy = (noteEndMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
+            val tailY = strumY + transform.offsetY * unitScale + tailDy
+            val topY = minOf(noteY, tailY)
+            val bottomY = maxOf(noteY, tailY)
+            val totalSpan = (bottomY - topY).coerceAtLeast(1f)
+
+            val pieceSub = if (skinImg != null && dirSet != null) dirSet.holdPiece.firstOrNull() else null
+            val endSub = if (skinImg != null && dirSet != null) dirSet.holdEnd.firstOrNull() else null
+
+            if (skinImg != null && pieceSub != null) {
+              val holdW = (36f * unitScale * laneScaleMult * transform.scaleX).coerceAtLeast(4f)
+              val halfW = holdW / 2f
+              val rawEndH = if (endSub != null) (endSub.height.toFloat() / endSub.width.coerceAtLeast(1)) * holdW else 0f
+              val endCapH = minOf(rawEndH, totalSpan)
+              val bodyTop = if (downscroll) topY + endCapH else topY
+              val bodyBottom = if (downscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
+
+              if (bodyBottom > bodyTop + 1f) {
+                drawImage(
+                  image = skinImg,
+                  srcOffset = IntOffset(pieceSub.x.coerceIn(0, skinImg.width - 1), pieceSub.y.coerceIn(0, skinImg.height - 1)),
+                  srcSize = IntSize(pieceSub.width.coerceIn(1, skinImg.width), pieceSub.height.coerceIn(1, skinImg.height)),
+                  dstOffset = IntOffset((noteX - halfW).roundToInt(), bodyTop.roundToInt()),
+                  dstSize = IntSize(holdW.roundToInt().coerceAtLeast(1), (bodyBottom - bodyTop).roundToInt().coerceAtLeast(1)),
+                  alpha = effectiveAlpha * 0.88f,
+                  colorFilter = if (isHurt) hurtFilter else null,
+                )
+              }
+
+              if (endSub != null && endCapH > 1f) {
+                val capHInt = endCapH.roundToInt().coerceAtLeast(1)
+                val capTop = if (downscroll) topY else bottomY - endCapH
+                withTransform({
+                  if (downscroll) {
+                    scale(1f, -1f, Offset(noteX, capTop + endCapH / 2f))
+                  }
+                }) {
+                  drawImage(
+                    image = skinImg,
+                    srcOffset = IntOffset(endSub.x.coerceIn(0, skinImg.width - 1), endSub.y.coerceIn(0, skinImg.height - 1)),
+                    srcSize = IntSize(endSub.width.coerceIn(1, skinImg.width), endSub.height.coerceIn(1, skinImg.height)),
+                    dstOffset = IntOffset((noteX - halfW).roundToInt(), capTop.roundToInt()),
+                    dstSize = IntSize(holdW.roundToInt().coerceAtLeast(1), capHInt),
+                    alpha = effectiveAlpha * 0.88f,
+                    colorFilter = if (isHurt) hurtFilter else null,
+                  )
+                }
+              }
+            } else {
+              val halfHoldW = 16f * unitScale * laneScaleMult * transform.scaleX
+              val holdSize = Size(halfHoldW * 2f, (bottomY - topY).coerceAtLeast(2f))
+
+              drawRoundRect(
+                color = mainColor.copy(alpha = effectiveAlpha * 0.76f),
+                topLeft = Offset(noteX - halfHoldW, topY),
+                size = holdSize,
+                cornerRadius = CornerRadius(halfHoldW, halfHoldW),
+              )
+              drawRoundRect(
+                color = Color.White.copy(alpha = effectiveAlpha * 0.35f),
+                topLeft = Offset(noteX - halfHoldW * 0.4f, topY + 1f),
+                size = Size((halfHoldW * 0.8f).coerceAtLeast(1f), (bottomY - topY - 2f).coerceAtLeast(1f)),
+                cornerRadius = CornerRadius(halfHoldW * 0.4f, halfHoldW * 0.4f),
+              )
+              drawRoundRect(
+                color = edgeColor.copy(alpha = effectiveAlpha * 0.82f),
+                topLeft = Offset(noteX - halfHoldW, topY),
+                size = holdSize,
+                cornerRadius = CornerRadius(halfHoldW, halfHoldW),
+                style = Stroke(width = 2.5f * unitScale),
+              )
+            }
+          }
+
+          if (note.strumTimeMs >= currentTimeMs - 15.0) {
+            val rawNoteDy = (note.strumTimeMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
+            val headY = strumY + transform.offsetY * unitScale + rawNoteDy
+            val noteSub = if (skinImg != null && dirSet != null) {
+              noteskin.frameAt(dirSet.noteArrow, currentTimeMs)
+            } else {
+              null
+            }
+
+            if (skinImg != null && noteSub != null) {
+              drawSparrowSpriteCompose(
+                sheet = skinImg,
+                sub = noteSub,
+                cx = noteX,
+                cy = headY,
+                targetSize = spriteTargetPx * laneScaleMult,
+                angleDeg = transform.angleDeg,
+                scaleX = transform.scaleX,
+                scaleY = transform.scaleY,
+                alpha = effectiveAlpha,
+                colorFilter = if (isHurt) hurtFilter else null,
+              )
+            } else {
+              withTransform({
+                translate(noteX, headY)
+                rotate(transform.angleDeg + FnfNotePalette.rotationForDirection(dir), Offset.Zero)
+                scale(noteRadius * laneScaleMult * transform.scaleX, noteRadius * laneScaleMult * transform.scaleY, Offset.Zero)
+              }) {
+                drawPath(path = arrowPath, color = mainColor, alpha = effectiveAlpha)
+                drawPath(path = innerPath, color = Color.White, alpha = effectiveAlpha * 0.36f)
+                drawPath(
+                  path = arrowPath,
+                  color = edgeColor,
+                  alpha = effectiveAlpha,
+                  style = Stroke(width = 0.14f),
+                )
+              }
+            }
+          }
+        }
+
+        // 3. Note Splashes & Hold Sparks
+        if (showSplashes) {
+          for (lane in 0..7) {
+            if (lane < 4 && !showOpponent) continue
+            if (lane >= 4 && !showPlayer) continue
+
+            val splash = StageEvaluator.evaluateLaneSplash(lane, allNotes, currentTimeMs)
+            if (!splash.active) continue
+
+            val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+              lane = lane,
+              width = w,
+              laneSpacing = laneSpacing,
+              middlescroll = middlescroll,
+              showOpponent = showOpponent,
+              showPlayer = showPlayer,
+            )
+            val transform = ModchartEngine.evaluateLaneTransform(lane, currentTimeMs, currentStep, events)
+            val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
+            if (effectiveAlpha <= 0.01f) continue
+
+            val cx = laneX + transform.offsetX * unitScale
+            val cy = strumY + transform.offsetY * unitScale
+            val dirColor = if (splash.isHurt) FnfRed else directionComposeColor(FnfDirection.fromLane(lane))
+            val p = splash.progress
+            val fade = (1f - p).coerceIn(0f, 1f) * effectiveAlpha
+
+            drawCircle(
+              color = dirColor.copy(alpha = fade * 0.85f),
+              radius = (34f + p * 52f) * unitScale * laneScaleMult,
+              center = Offset(cx, cy),
+              style = Stroke(width = (7f * (1f - p * 0.7f)) * unitScale),
+            )
+            drawCircle(
+              color = Color.White.copy(alpha = fade * 0.55f),
+              radius = (26f + p * 18f) * unitScale * laneScaleMult,
+              center = Offset(cx, cy),
+            )
+
+            val sparkCount = 6
+            val dist = (22f + p * 64f) * unitScale * laneScaleMult
+            val sparkR = (8f * (1f - p * 0.55f)) * unitScale * laneScaleMult
+            for (k in 0 until sparkCount) {
+              val ang = (k * (2.0 * PI / sparkCount)) + (lane * 0.4) + (if (splash.isHolding) p * 1.2 else 0.0)
+              val sx = cx + cos(ang).toFloat() * dist
+              val sy = cy + sin(ang).toFloat() * dist
+              drawCircle(
+                color = (if (k % 2 == 0) dirColor else Color.White).copy(alpha = fade),
+                radius = sparkR,
+                center = Offset(sx, sy),
               )
             }
           }
         }
       }
 
-      // 2. Notes & Hold Sustains
-      val maxLookAheadMs = (h / pxPerMs) + 600.0
-      for (note in allNotes) {
-        if (note.lane < 4 && !showOpponent) continue
-        if (note.lane >= 4 && !showPlayer) continue
+      // 4. Optional 2021 FNF Health Bar & Icons
+      if (showHealthBar && hpAndCombo != null) {
+        val (hp, _) = hpAndCombo
+        val barW = (w * 0.48f).coerceAtMost(560f * unitScale).coerceAtLeast(180f)
+        val barH = 14f * unitScale
+        val centerX = w / 2f
+        val barY = if (downscroll) 38f * unitScale else h - 38f * unitScale
+        val left = centerX - barW / 2f
+        val oppRatio = (1f - hp / 2f).coerceIn(0.03f, 0.97f)
+        val oppW = barW * oppRatio
+        val splitX = left + oppW
 
-        val noteEndMs = note.strumTimeMs + note.sustainLengthMs
-        if (noteEndMs < currentTimeMs - 260.0 || note.strumTimeMs > currentTimeMs + maxLookAheadMs) {
-          continue
-        }
+        drawRoundRect(
+          color = Color.Black,
+          topLeft = Offset(left - 3f * unitScale, barY - 3f * unitScale),
+          size = Size(barW + 6f * unitScale, barH + 6f * unitScale),
+          cornerRadius = CornerRadius(4f * unitScale, 4f * unitScale),
+        )
+        drawRect(color = FnfHealthOpp, topLeft = Offset(left, barY), size = Size(oppW, barH))
+        drawRect(color = FnfHealthBf, topLeft = Offset(splitX, barY), size = Size(barW - oppW, barH))
 
-        val transform =
-          ModchartEngine.evaluateLaneTransform(note.lane, currentTimeMs, currentStep, events)
-        if (transform.alpha <= 0.01f) continue
+        val beatMs = FnfChart.beatCrochetMs(chart.effectiveBpmAt(currentTimeMs))
+        val beatFrac = ((currentTimeMs % beatMs) / beatMs).toFloat()
+        val pulse = 1f + 0.16f * (1f - beatFrac).coerceIn(0f, 1f)
+        val iconR = 16f * unitScale * pulse
+        val iconY = barY + barH / 2f
 
-        val dir = note.direction
-        val isHurt = NoteTypeOption.fromRaw(note.noteType) == NoteTypeOption.HURT
-        val mainColor = if (isHurt) FnfHurtDark else directionComposeColor(dir)
-        val edgeColor = if (isHurt) FnfRed else Color.Black
+        drawCircle(color = FnfHealthOpp, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY))
+        drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        drawCircle(color = FnfHealthBf, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY))
+        drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+      }
 
-        val headTime = maxOf(note.strumTimeMs, currentTimeMs)
-        val dyHead = (headTime - currentTimeMs).toFloat() * pxPerMs * scrollSign
-        val noteX = laneBaseX(note.lane) + transform.offsetX * unitScale
-        val noteY = strumY + transform.offsetY * unitScale + dyHead
-
-        val dirSet = noteskin?.spriteSetFor(dir)
-
-        if (note.sustainLengthMs > 10.0 && noteEndMs > currentTimeMs) {
-          val tailDy = (noteEndMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
-          val tailY = strumY + transform.offsetY * unitScale + tailDy
-          val topY = minOf(noteY, tailY)
-          val bottomY = maxOf(noteY, tailY)
-
-          val pieceSub = if (skinImg != null && dirSet != null) dirSet.holdPiece.firstOrNull() else null
-          val endSub = if (skinImg != null && dirSet != null) dirSet.holdEnd.firstOrNull() else null
-
-          if (skinImg != null && pieceSub != null) {
-            val holdW = (34f * unitScale * transform.scaleX).coerceAtLeast(4f)
-            val halfW = holdW / 2f
-            val endCapH = if (endSub != null) (endSub.height.toFloat() / endSub.width.coerceAtLeast(1)) * holdW else 0f
-            val bodyTop = if (downscroll) topY + endCapH else topY
-            val bodyBottom = if (downscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
-            val bodyH = (bodyBottom - bodyTop).roundToInt().coerceAtLeast(1)
-
-            drawImage(
-              image = skinImg,
-              srcOffset = IntOffset(pieceSub.x.coerceIn(0, skinImg.width - 1), pieceSub.y.coerceIn(0, skinImg.height - 1)),
-              srcSize = IntSize(pieceSub.width.coerceIn(1, skinImg.width), pieceSub.height.coerceIn(1, skinImg.height)),
-              dstOffset = IntOffset((noteX - halfW).roundToInt(), bodyTop.roundToInt()),
-              dstSize = IntSize(holdW.roundToInt().coerceAtLeast(1), bodyH),
-              alpha = transform.alpha * 0.85f,
-              colorFilter = if (isHurt) hurtFilter else null,
-            )
-
-            if (endSub != null && endCapH > 1f) {
-              val capHInt = endCapH.roundToInt().coerceAtLeast(1)
-              val capTop = if (downscroll) topY else bottomY - endCapH
-              withTransform({
-                if (downscroll) {
-                  scale(1f, -1f, Offset(noteX, capTop + endCapH / 2f))
-                }
-              }) {
-                drawImage(
-                  image = skinImg,
-                  srcOffset = IntOffset(endSub.x.coerceIn(0, skinImg.width - 1), endSub.y.coerceIn(0, skinImg.height - 1)),
-                  srcSize = IntSize(endSub.width.coerceIn(1, skinImg.width), endSub.height.coerceIn(1, skinImg.height)),
-                  dstOffset = IntOffset((noteX - halfW).roundToInt(), capTop.roundToInt()),
-                  dstSize = IntSize(holdW.roundToInt().coerceAtLeast(1), capHInt),
-                  alpha = transform.alpha * 0.85f,
-                  colorFilter = if (isHurt) hurtFilter else null,
-                )
-              }
-            }
-          } else {
-            val halfHoldW = 14f * unitScale * transform.scaleX
-            val holdSize = Size(halfHoldW * 2f, (bottomY - topY).coerceAtLeast(2f))
-
-            drawRoundRect(
-              color = mainColor.copy(alpha = transform.alpha * 0.68f),
-              topLeft = Offset(noteX - halfHoldW, topY),
-              size = holdSize,
-              cornerRadius = CornerRadius(halfHoldW, halfHoldW),
-            )
-            drawRoundRect(
-              color = edgeColor.copy(alpha = transform.alpha * 0.75f),
-              topLeft = Offset(noteX - halfHoldW, topY),
-              size = holdSize,
-              cornerRadius = CornerRadius(halfHoldW, halfHoldW),
-              style = Stroke(width = 2.5f * unitScale),
-            )
-          }
-        }
-
-        if (note.strumTimeMs >= currentTimeMs - 85.0) {
-          val rawNoteDy = (note.strumTimeMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
-          val headY = strumY + transform.offsetY * unitScale + rawNoteDy
-          val noteSub = if (skinImg != null && dirSet != null) {
-            noteskin.frameAt(dirSet.noteArrow, currentTimeMs)
-          } else {
-            null
-          }
-
-          if (skinImg != null && noteSub != null) {
-            drawSparrowSpriteCompose(
-              sheet = skinImg,
-              sub = noteSub,
-              cx = noteX,
-              cy = headY,
-              targetSize = spriteTargetPx,
-              angleDeg = transform.angleDeg,
-              scaleX = transform.scaleX,
-              scaleY = transform.scaleY,
-              alpha = transform.alpha,
-              colorFilter = if (isHurt) hurtFilter else null,
-            )
-          } else {
-            withTransform({
-              translate(noteX, headY)
-              rotate(transform.angleDeg + FnfNotePalette.rotationForDirection(dir), Offset.Zero)
-              scale(noteRadius * transform.scaleX, noteRadius * transform.scaleY, Offset.Zero)
-            }) {
-              drawPath(path = arrowPath, color = mainColor, alpha = transform.alpha)
-              drawPath(path = innerPath, color = Color.White, alpha = transform.alpha * 0.32f)
-              drawPath(
-                path = arrowPath,
-                color = edgeColor,
-                alpha = transform.alpha,
-                style = Stroke(width = 0.14f),
-              )
-            }
-          }
-        }
+      // 5. Event Camera Flash
+      if (songEffects.flashAlpha > 0.01f) {
+        drawRect(
+          color = Color.White.copy(alpha = songEffects.flashAlpha),
+          topLeft = Offset.Zero,
+          size = Size(w, h),
+        )
       }
     }
 
@@ -388,11 +518,18 @@ fun FnfStageCanvas(
       }
       Text(
         text = buildString {
-          append(if (showTransparencyGrid) "ALPHA" else "SOLID")
-          if (noteskin?.isReady == true) append(" | CUSTOM SKIN")
+          val banner = songEffects.bannerText
+          if (banner != null) {
+            append(banner)
+          } else {
+            append(if (showTransparencyGrid) "ALPHA" else "SOLID")
+            if (middlescroll) append(" | MID")
+            if (hpAndCombo != null) append(" | COMBO ${hpAndCombo.second}")
+            if (noteskin?.isReady == true) append(" | SKIN")
+          }
         },
         style = MaterialTheme.typography.labelSmall,
-        color = FnfTextMuted,
+        color = if (songEffects.bannerText != null) FnfYellow else FnfTextMuted,
       )
       if (showPlayer) {
         Text(

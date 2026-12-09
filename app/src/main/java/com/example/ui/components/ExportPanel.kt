@@ -70,6 +70,9 @@ fun ExportPanel(
   showOpponent: Boolean,
   showPlayer: Boolean,
   downscroll: Boolean,
+  middlescroll: Boolean,
+  showHealthBar: Boolean,
+  showSplashes: Boolean,
   exportState: ExportUiState,
   onSelectFormat: (ExportFormat) -> Unit,
   onSelectResolution: (ExportResolution) -> Unit,
@@ -79,6 +82,9 @@ fun ExportPanel(
   onToggleOpponent: (Boolean) -> Unit,
   onTogglePlayer: (Boolean) -> Unit,
   onToggleDownscroll: (Boolean) -> Unit,
+  onToggleMiddlescroll: (Boolean) -> Unit,
+  onToggleHealthBar: (Boolean) -> Unit,
+  onToggleSplashes: (Boolean) -> Unit,
   onDownloadVideo: () -> Unit,
   onCancelExport: () -> Unit,
   onExportJson: () -> Unit,
@@ -196,6 +202,24 @@ fun ExportPanel(
       checked = downscroll,
       onCheckedChange = { if (!isBusy) onToggleDownscroll(it) },
       testTag = "export_downscroll_switch",
+    )
+    ToggleRow(
+      title = "Middlescroll Layout",
+      checked = middlescroll,
+      onCheckedChange = { if (!isBusy) onToggleMiddlescroll(it) },
+      testTag = "export_middlescroll_switch",
+    )
+    ToggleRow(
+      title = "Show FNF Health Bar",
+      checked = showHealthBar,
+      onCheckedChange = { if (!isBusy) onToggleHealthBar(it) },
+      testTag = "export_health_bar_switch",
+    )
+    ToggleRow(
+      title = "Note Splash Effects",
+      checked = showSplashes,
+      onCheckedChange = { if (!isBusy) onToggleSplashes(it) },
+      testTag = "export_splashes_switch",
     )
 
     // Progress / Status Card

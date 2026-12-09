@@ -27,8 +27,10 @@ import com.example.model.ExportFormat
 import com.example.model.ExportResolution
 import com.example.model.FnfChart
 import com.example.model.FnfEngineFormat
+import com.example.model.FnfEventPreset
 import com.example.model.FnfNote
 import com.example.model.FnfSection
+import com.example.model.FnfSongEvent
 import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
 import com.example.model.NoteskinEnginePreset
@@ -56,10 +58,14 @@ data class EditorUiState(
   val selectedSectionIndex: Int = 0,
   val selectedNoteId: String? = null,
   val selectedEventId: String? = null,
+  val selectedSongEventId: String? = null,
   val activeNoteType: NoteTypeOption = NoteTypeOption.NORMAL,
   val currentTimeMs: Double = 0.0,
   val isPlaying: Boolean = false,
   val downscroll: Boolean = false,
+  val middlescroll: Boolean = false,
+  val showHealthBar: Boolean = true,
+  val showSplashes: Boolean = true,
   val showOpponent: Boolean = true,
   val showPlayer: Boolean = true,
   val showTransparencyGrid: Boolean = true,
@@ -211,6 +217,18 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
 
   fun toggleDownscroll(enabled: Boolean) {
     _uiState.update { it.copy(downscroll = enabled) }
+  }
+
+  fun toggleMiddlescroll(enabled: Boolean) {
+    _uiState.update { it.copy(middlescroll = enabled) }
+  }
+
+  fun toggleHealthBar(enabled: Boolean) {
+    _uiState.update { it.copy(showHealthBar = enabled) }
+  }
+
+  fun toggleSplashes(enabled: Boolean) {
+    _uiState.update { it.copy(showSplashes = enabled) }
   }
 
   fun toggleTransparencyGrid() {
@@ -490,6 +508,67 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       state.copy(
         modchartEvents = next,
         selectedEventId = if (state.selectedEventId == id) next.firstOrNull()?.id else state.selectedEventId,
+      )
+    }
+  }
+
+  // FNF Song Events (Psych / V-Slice / Codename Events)
+  fun selectSongEvent(id: String) {
+    val ev = _uiState.value.chart.events.firstOrNull { it.id == id }
+    _uiState.update { it.copy(selectedSongEventId = id) }
+    if (ev != null && !_uiState.value.isPlaying) {
+      seekToMs(ev.timeMs)
+    }
+  }
+
+  fun addSongEventPreset(preset: FnfEventPreset) {
+    val curTime = _uiState.value.currentTimeMs
+    val created = FnfSongEvent(
+      timeMs = curTime,
+      eventName = preset.eventName,
+      value1 = preset.defaultVal1,
+      value2 = preset.defaultVal2,
+    )
+    _uiState.update { state ->
+      val nextEvents = (state.chart.events + created).sortedBy { it.timeMs }
+      state.copy(
+        chart = state.chart.copy(events = nextEvents),
+        selectedSongEventId = created.id,
+        statusMessage = "Added event '${preset.eventName}'",
+      )
+    }
+  }
+
+  fun addBlankSongEvent() {
+    val curTime = _uiState.value.currentTimeMs
+    val created = FnfSongEvent(
+      timeMs = curTime,
+      eventName = "Add Camera Zoom",
+      value1 = "0.03",
+      value2 = "0.04",
+    )
+    _uiState.update { state ->
+      val nextEvents = (state.chart.events + created).sortedBy { it.timeMs }
+      state.copy(
+        chart = state.chart.copy(events = nextEvents),
+        selectedSongEventId = created.id,
+      )
+    }
+  }
+
+  fun updateSongEvent(updated: FnfSongEvent) {
+    _uiState.update { state ->
+      val nextEvents = state.chart.events.map { if (it.id == updated.id) updated else it }.sortedBy { it.timeMs }
+      state.copy(chart = state.chart.copy(events = nextEvents))
+    }
+  }
+
+  fun deleteSongEvent(id: String) {
+    _uiState.update { state ->
+      val nextEvents = state.chart.events.filterNot { it.id == id }
+      state.copy(
+        chart = state.chart.copy(events = nextEvents),
+        selectedSongEventId = if (state.selectedSongEventId == id) nextEvents.firstOrNull()?.id else state.selectedSongEventId,
       )
     }
   }
@@ -799,6 +878,9 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       startMs = startMs,
       endMs = endMs,
       downscroll = state.downscroll,
+      middlescroll = state.middlescroll,
+      showHealthBar = state.showHealthBar,
+      showSplashes = state.showSplashes,
       showOpponent = state.showOpponent,
       showPlayer = state.showPlayer,
     )

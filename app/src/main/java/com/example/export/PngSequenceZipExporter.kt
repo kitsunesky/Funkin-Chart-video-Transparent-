@@ -22,6 +22,9 @@ data class ExportSettings(
   val startMs: Double = 0.0,
   val endMs: Double = 10_000.0,
   val downscroll: Boolean = false,
+  val middlescroll: Boolean = false,
+  val showHealthBar: Boolean = true,
+  val showSplashes: Boolean = true,
   val showOpponent: Boolean = true,
   val showPlayer: Boolean = true,
 )
@@ -68,6 +71,9 @@ object PngSequenceZipExporter {
           downscroll = settings.downscroll,
           showOpponent = settings.showOpponent,
           showPlayer = settings.showPlayer,
+          middlescroll = settings.middlescroll,
+          showHealthBar = settings.showHealthBar,
+          showSplashes = settings.showSplashes,
           noteskin = noteskin,
         )
         frameBuffer.reset()

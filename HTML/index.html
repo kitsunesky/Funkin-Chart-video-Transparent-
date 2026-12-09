@@ -51,6 +51,9 @@
             </div>
             <div class="fc-chip-row">
               <button type="button" id="chip-downscroll" class="fc-chip" aria-pressed="false">Downscroll</button>
+              <button type="button" id="chip-middlescroll" class="fc-chip" aria-pressed="false">Middlescroll</button>
+              <button type="button" id="chip-healthbar" class="fc-chip fc-chip-active-magenta" aria-pressed="true">HP Bar</button>
+              <button type="button" id="chip-splashes" class="fc-chip fc-chip-active" aria-pressed="true">Splash</button>
               <button type="button" id="chip-alpha-grid" class="fc-chip fc-chip-active-magenta" aria-pressed="true">Alpha Grid</button>
             </div>
           </div>
@@ -63,6 +66,7 @@
         <nav class="fc-tabs" role="tablist" aria-label="Workspace Tabs">
           <button type="button" class="fc-tab active" data-tab="grid" role="tab" aria-selected="true">Grid</button>
           <button type="button" class="fc-tab" data-tab="modchart" role="tab" aria-selected="false">Modchart</button>
+          <button type="button" class="fc-tab" data-tab="events" role="tab" aria-selected="false">Events</button>
           <button type="button" class="fc-tab" data-tab="noteskin" role="tab" aria-selected="false">Noteskin</button>
           <button type="button" class="fc-tab" data-tab="section" role="tab" aria-selected="false">Section</button>
           <button type="button" class="fc-tab" data-tab="song" role="tab" aria-selected="false">Song</button>
@@ -222,6 +226,46 @@
             </div>
           </div>
 
+          <!-- TAB 2B: SONG EVENTS -->
+          <div id="panel-events" class="fc-panel">
+            <div class="fc-card">
+              <div class="fc-card-title">QUICK FNF EVENT PRESETS (TRIGGERS AT CURRENT STEP)</div>
+              <div class="fc-chip-row" id="song-event-preset-row"></div>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-header">
+                <span class="fc-card-title">CHART EVENTS (<span id="song-event-count">0</span>)</span>
+                <button type="button" id="btn-add-blank-event" class="fc-btn-sm fc-btn-cyan">+ New Event</button>
+              </div>
+              <div id="song-events-list" class="fc-list"></div>
+            </div>
+
+            <div class="fc-card" id="song-event-inspector" hidden>
+              <div class="fc-card-header">
+                <span class="fc-card-title">EVENT INSPECTOR</span>
+                <button type="button" id="btn-delete-song-event" class="fc-btn-sm fc-btn-danger">Remove</button>
+              </div>
+              <div class="fc-form-grid">
+                <label class="fc-field">
+                  <span>Event Name</span>
+                  <input type="text" id="ev-name">
+                </label>
+                <label class="fc-field">
+                  <span>Value 1</span>
+                  <input type="text" id="ev-val1">
+                </label>
+                <label class="fc-field">
+                  <span>Value 2</span>
+                  <input type="text" id="ev-val2">
+                </label>
+              </div>
+              <div class="fc-btn-row">
+                <button type="button" id="btn-move-event-playhead" class="fc-btn fc-btn-cyan">Move Event to Playhead</button>
+              </div>
+            </div>
+          </div>
+
           <!-- TAB 3: NOTESKIN -->
           <div id="panel-noteskin" class="fc-panel">
             <div class="fc-card">
@@ -377,6 +421,9 @@
                 <button type="button" id="chip-exp-opp" class="fc-chip fc-chip-active">Show Opponent</button>
                 <button type="button" id="chip-exp-bf" class="fc-chip fc-chip-active">Show Player</button>
                 <button type="button" id="chip-exp-down" class="fc-chip">Downscroll</button>
+                <button type="button" id="chip-exp-middle" class="fc-chip">Middlescroll</button>
+                <button type="button" id="chip-exp-health" class="fc-chip fc-chip-active-magenta">Show Health Bar</button>
+                <button type="button" id="chip-exp-splash" class="fc-chip fc-chip-active">Note Splashes</button>
               </div>
 
               <div class="fc-btn-row">

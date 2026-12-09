@@ -44,9 +44,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -67,6 +67,7 @@ import com.example.model.ChartWorkspaceTab
 import com.example.model.ExportFormat
 import com.example.model.FnfEngineFormat
 import com.example.ui.components.ChartGridPanel
+import com.example.ui.components.EventsPanel
 import com.example.ui.components.ExportPanel
 import com.example.ui.components.FnfStageCanvas
 import com.example.ui.components.ModchartPanel
@@ -245,6 +246,9 @@ fun FunkinChartScreen(
                 showOpponent = state.showOpponent,
                 showPlayer = state.showPlayer,
                 showTransparencyGrid = state.showTransparencyGrid,
+                middlescroll = state.middlescroll,
+                showHealthBar = state.showHealthBar,
+                showSplashes = state.showSplashes,
                 noteskin = state.customNoteskin,
                 modifier = Modifier.weight(1f),
               )
@@ -254,6 +258,9 @@ fun FunkinChartScreen(
                 onStop = viewModel::stopPlayback,
                 onSeek = viewModel::seekToMs,
                 onToggleDownscroll = { viewModel.toggleDownscroll(!state.downscroll) },
+                onToggleMiddlescroll = { viewModel.toggleMiddlescroll(!state.middlescroll) },
+                onToggleHealthBar = { viewModel.toggleHealthBar(!state.showHealthBar) },
+                onToggleSplashes = { viewModel.toggleSplashes(!state.showSplashes) },
                 onToggleAlphaGrid = viewModel::toggleTransparencyGrid,
               )
             }
@@ -297,6 +304,9 @@ fun FunkinChartScreen(
               showOpponent = state.showOpponent,
               showPlayer = state.showPlayer,
               showTransparencyGrid = state.showTransparencyGrid,
+              middlescroll = state.middlescroll,
+              showHealthBar = state.showHealthBar,
+              showSplashes = state.showSplashes,
               noteskin = state.customNoteskin,
               modifier = Modifier
                 .fillMaxWidth()
@@ -309,6 +319,9 @@ fun FunkinChartScreen(
               onStop = viewModel::stopPlayback,
               onSeek = viewModel::seekToMs,
               onToggleDownscroll = { viewModel.toggleDownscroll(!state.downscroll) },
+              onToggleMiddlescroll = { viewModel.toggleMiddlescroll(!state.middlescroll) },
+              onToggleHealthBar = { viewModel.toggleHealthBar(!state.showHealthBar) },
+              onToggleSplashes = { viewModel.toggleSplashes(!state.showSplashes) },
               onToggleAlphaGrid = viewModel::toggleTransparencyGrid,
             )
 
@@ -410,6 +423,9 @@ private fun TransportBar(
   onStop: () -> Unit,
   onSeek: (Double) -> Unit,
   onToggleDownscroll: () -> Unit,
+  onToggleMiddlescroll: () -> Unit,
+  onToggleHealthBar: () -> Unit,
+  onToggleSplashes: () -> Unit,
   onToggleAlphaGrid: () -> Unit,
 ) {
   val totalMs = state.chart.totalDurationMs().coerceAtLeast(1000.0)
@@ -484,6 +500,36 @@ private fun TransportBar(
             modifier = Modifier.testTag("downscroll_chip"),
           )
           FilterChip(
+            selected = state.middlescroll,
+            onClick = onToggleMiddlescroll,
+            label = { Text("Mid", style = MaterialTheme.typography.labelSmall) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FnfCyan,
+              selectedLabelColor = FnfBackground,
+            ),
+            modifier = Modifier.testTag("middlescroll_chip"),
+          )
+          FilterChip(
+            selected = state.showHealthBar,
+            onClick = onToggleHealthBar,
+            label = { Text("HP", style = MaterialTheme.typography.labelSmall) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FnfMagenta,
+              selectedLabelColor = FnfTextPrimary,
+            ),
+            modifier = Modifier.testTag("health_bar_chip"),
+          )
+          FilterChip(
+            selected = state.showSplashes,
+            onClick = onToggleSplashes,
+            label = { Text("Splash", style = MaterialTheme.typography.labelSmall) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FnfCyan,
+              selectedLabelColor = FnfBackground,
+            ),
+            modifier = Modifier.testTag("splashes_chip"),
+          )
+          FilterChip(
             selected = state.showTransparencyGrid,
             onClick = onToggleAlphaGrid,
             label = { Text("Alpha", style = MaterialTheme.typography.labelSmall) },
@@ -536,10 +582,11 @@ private fun WorkspacePane(
     val tabs = ChartWorkspaceTab.entries
     val selectedIdx = tabs.indexOf(state.selectedTab).coerceAtLeast(0)
 
-    TabRow(
+    ScrollableTabRow(
       selectedTabIndex = selectedIdx,
       containerColor = FnfPanelElevated,
       contentColor = FnfTextPrimary,
+      edgePadding = 4.dp,
       indicator = { tabPositions ->
         TabRowDefaults.SecondaryIndicator(
           modifier = Modifier.tabIndicatorOffset(tabPositions[selectedIdx]),
@@ -593,6 +640,18 @@ private fun WorkspacePane(
         modifier = Modifier.weight(1f),
       )
 
+      ChartWorkspaceTab.EVENTS -> EventsPanel(
+        chart = state.chart,
+        currentTimeMs = state.currentTimeMs,
+        selectedSongEventId = state.selectedSongEventId,
+        onSelectEvent = viewModel::selectSongEvent,
+        onAddPreset = viewModel::addSongEventPreset,
+        onAddBlank = viewModel::addBlankSongEvent,
+        onUpdateEvent = viewModel::updateSongEvent,
+        onDeleteEvent = viewModel::deleteSongEvent,
+        modifier = Modifier.weight(1f),
+      )
+
       ChartWorkspaceTab.NOTESKIN -> NoteskinPanel(
         noteskin = state.customNoteskin,
         onPickSpritesheet = onPickNoteskinPng,
@@ -643,6 +702,9 @@ private fun WorkspacePane(
         showOpponent = state.showOpponent,
         showPlayer = state.showPlayer,
         downscroll = state.downscroll,
+        middlescroll = state.middlescroll,
+        showHealthBar = state.showHealthBar,
+        showSplashes = state.showSplashes,
         exportState = state.exportState,
         onSelectFormat = viewModel::selectExportFormat,
         onSelectResolution = viewModel::selectExportResolution,
@@ -652,6 +714,9 @@ private fun WorkspacePane(
         onToggleOpponent = viewModel::toggleShowOpponent,
         onTogglePlayer = viewModel::toggleShowPlayer,
         onToggleDownscroll = viewModel::toggleDownscroll,
+        onToggleMiddlescroll = viewModel::toggleMiddlescroll,
+        onToggleHealthBar = viewModel::toggleHealthBar,
+        onToggleSplashes = viewModel::toggleSplashes,
         onDownloadVideo = onDownloadVideo,
         onCancelExport = viewModel::cancelExport,
         onExportJson = onExportJson,

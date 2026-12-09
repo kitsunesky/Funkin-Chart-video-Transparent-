@@ -6,15 +6,21 @@ import com.example.data.SampleFnfCharts
 import com.example.export.EncodedVp8Frame
 import com.example.export.WebmEbmlMuxer
 import com.example.modchart.ModchartEngine
+import com.example.model.FnfChart
 import com.example.model.FnfDirection
 import com.example.model.FnfEngineFormat
+import com.example.model.FnfNote
+import com.example.model.FnfSection
+import com.example.model.FnfSongEvent
 import com.example.model.ModchartBehavior
 import com.example.model.ModchartEasing
 import com.example.model.ModchartEvent
 import com.example.model.ModchartTarget
 import com.example.model.NoteskinEnginePreset
 import com.example.model.SparrowXmlParser
+import com.example.render.StageEvaluator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -402,6 +408,97 @@ class FunkinChartEngineTest {
     val up = foreverAtlas.byDirection[FnfDirection.UP]!!
     assertEquals(1, up.idleReceptor.size)
     assertEquals(1, up.noteArrow.size)
+  }
+
+  @Test
+  fun `stage evaluator locks hold notes, fires splashes, updates health, and evaluates middlescroll`() {
+    val tapNote = FnfNote(strumTimeMs = 1000.0, lane = 4, sustainLengthMs = 0.0)
+    val holdNote = FnfNote(strumTimeMs = 2000.0, lane = 5, sustainLengthMs = 600.0)
+    val hurtNote = FnfNote(strumTimeMs = 3000.0, lane = 6, sustainLengthMs = 0.0, noteType = "Hurt Note")
+    val notes = listOf(tapNote, holdNote, hurtNote)
+
+    // Tap note does not trigger 40ms early, triggers cleanly at hit and within confirm window
+    assertFalse(StageEvaluator.evaluateLaneHit(lane = 4, allNotes = notes, timeMs = 960.0).isPressed)
+    val tapHit = StageEvaluator.evaluateLaneHit(lane = 4, allNotes = notes, timeMs = 1040.0)
+    assertTrue(tapHit.isPressed)
+    assertFalse(tapHit.isHolding)
+    assertFalse(StageEvaluator.evaluateLaneHit(lane = 4, allNotes = notes, timeMs = 1220.0).isPressed)
+
+    // Long hold locks isPressed & isHolding across the entire sustain span
+    val holdMid = StageEvaluator.evaluateLaneHit(lane = 5, allNotes = notes, timeMs = 2450.0)
+    assertTrue(holdMid.isPressed)
+    assertTrue(holdMid.isHolding)
+    assertEquals(2000.0, holdMid.hitStartMs, 0.01)
+    assertFalse(StageEvaluator.evaluateLaneHit(lane = 5, allNotes = notes, timeMs = 2650.0).isPressed)
+
+    // Splash burst active after tap and rhythmic sparks continue during long hold
+    assertTrue(StageEvaluator.evaluateLaneSplash(lane = 4, allNotes = notes, timeMs = 1080.0).active)
+    val holdSplash = StageEvaluator.evaluateLaneSplash(lane = 5, allNotes = notes, timeMs = 2500.0)
+    assertTrue(holdSplash.active)
+    assertTrue(holdSplash.isHolding)
+
+    // Health increases on BF hits + holds, drops and resets combo on Hurt Note
+    val (hpBeforeHurt, comboBeforeHurt) = StageEvaluator.evaluateHealthAndCombo(notes, timeMs = 2450.0)
+    assertTrue(hpBeforeHurt > 1.0f)
+    assertEquals(2, comboBeforeHurt)
+    val (hpAfterHurt, comboAfterHurt) = StageEvaluator.evaluateHealthAndCombo(notes, timeMs = 3010.0)
+    assertTrue(hpAfterHurt < hpBeforeHurt)
+    assertEquals(0, comboAfterHurt)
+
+    // Middlescroll centers player lane 4/7 around width*0.5 and splits opponent lanes 0/3 with alpha 0.42
+    val (oppLeftX, oppScale, oppAlpha) = StageEvaluator.laneGeometry(
+      lane = 0, width = 1280f, laneSpacing = 80f, middlescroll = true, showOpponent = true, showPlayer = true
+    )
+    val (oppRightX, _, _) = StageEvaluator.laneGeometry(
+      lane = 3, width = 1280f, laneSpacing = 80f, middlescroll = true, showOpponent = true, showPlayer = true
+    )
+    val (bfLeftX, bfScale, bfAlpha) = StageEvaluator.laneGeometry(
+      lane = 4, width = 1280f, laneSpacing = 80f, middlescroll = true, showOpponent = true, showPlayer = true
+    )
+    assertEquals(0.72f, oppScale, 0.01f)
+    assertEquals(0.42f, oppAlpha, 0.01f)
+    assertEquals(1.0f, bfScale, 0.01f)
+    assertEquals(1.0f, bfAlpha, 0.01f)
+    assertTrue(oppLeftX < bfLeftX && oppRightX > bfLeftX)
+  }
+
+  @Test
+  fun `song events evaluate camera effects and round-trip across psych, v-slice, and codename`() {
+    val chart = FnfChart(
+      songName = "EventTest",
+      bpm = 120f,
+      speed = 2.4f,
+      sections = listOf(FnfSection(index = 0, bpm = 120f, mustHitSection = true, notes = emptyList())),
+      events = listOf(
+        FnfSongEvent(timeMs = 1000.0, eventName = "Add Camera Zoom", value1 = "0.05", value2 = "0.04"),
+        FnfSongEvent(timeMs = 2000.0, eventName = "Camera Flash", value1 = "0.8", value2 = "0.3"),
+      ),
+    )
+
+    val zoomFx = StageEvaluator.evaluateSongEvents(chart, timeMs = 1050.0)
+    assertTrue(zoomFx.camZoom > 1.0f)
+    assertTrue(zoomFx.bannerText?.contains("ADD CAMERA ZOOM") == true)
+
+    val flashFx = StageEvaluator.evaluateSongEvents(chart, timeMs = 2040.0)
+    assertTrue(flashFx.flashAlpha > 0.5f)
+
+    // Psych Engine events round-trip
+    val psychJson = MultiEngineChartCodec.exportChart(chart, FnfEngineFormat.PSYCH)
+    val psychParsed = MultiEngineChartCodec.parseChart(psychJson).getOrThrow()
+    assertEquals(2, psychParsed.events.size)
+    assertEquals("Add Camera Zoom", psychParsed.events[0].eventName)
+
+    // V-Slice events round-trip
+    val vsliceJson = MultiEngineChartCodec.exportChart(chart, FnfEngineFormat.V_SLICE)
+    val vsliceParsed = MultiEngineChartCodec.parseChart(vsliceJson).getOrThrow()
+    assertEquals(2, vsliceParsed.events.size)
+    assertEquals("Camera Flash", vsliceParsed.events[1].eventName)
+
+    // Codename Engine events round-trip
+    val codenameJson = MultiEngineChartCodec.exportChart(chart, FnfEngineFormat.CODENAME)
+    val codenameParsed = MultiEngineChartCodec.parseChart(codenameJson).getOrThrow()
+    assertEquals(2, codenameParsed.events.size)
+    assertEquals("0.05", codenameParsed.events[0].value1)
   }
 
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {

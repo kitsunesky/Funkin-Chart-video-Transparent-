@@ -31,3 +31,5 @@ val FnfReceptorStroke = Color(0xFF8C92AC)
 
 val FnfTextPrimary = Color(0xFFF5F6FA)
 val FnfTextMuted = Color(0xFFA0A4BC)
+val FnfHealthOpp = Color(0xFFAF66CE)
+val FnfHealthBf = Color(0xFF31B0D1)
