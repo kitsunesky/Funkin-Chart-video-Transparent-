@@ -20,9 +20,12 @@ import com.example.data.VSliceMetadata
 import com.example.export.ExportSettings
 import com.example.export.PngSequenceZipExporter
 import com.example.export.WebmAlphaExporter
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.modchart.ModchartEngine
 import com.example.model.ChartWorkspaceTab
+import com.example.model.CustomHudConfig
 import com.example.model.CustomNoteskin
+import com.example.model.CustomSplash
 import com.example.model.ExportFormat
 import com.example.model.ExportResolution
 import com.example.model.FnfChart
@@ -79,6 +82,8 @@ data class EditorUiState(
   val exportTargetEngine: FnfEngineFormat = FnfEngineFormat.PSYCH,
   val exportState: ExportUiState = ExportUiState.Idle,
   val customNoteskin: CustomNoteskin = CustomNoteskin(),
+  val customSplash: CustomSplash = CustomSplash(),
+  val customHud: CustomHudConfig = CustomHudConfig(),
   val hasVSliceMetadata: Boolean = false,
   val statusMessage: String? = null,
 )
@@ -157,7 +162,7 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
 
     playbackJob?.cancel()
     playbackJob = viewModelScope.launch {
-      var lastTickElapsed = SystemClock.elapsedRealtime()
+      var lastTickNanos = SystemClock.elapsedRealtimeNanos()
       var lastBeatPlayed = floor(
         _uiState.value.chart.timeToStep(startFrom) / 4.0
       ).toInt()
@@ -165,15 +170,15 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       while (isActive && _uiState.value.isPlaying) {
         val state = _uiState.value
         val maxMs = state.chart.totalDurationMs()
-        val now = SystemClock.elapsedRealtime()
-        val delta = (now - lastTickElapsed).coerceIn(0L, 100L)
-        lastTickElapsed = now
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
+        val deltaMs = ((nowNanos - lastTickNanos) / 1_000_000.0).coerceIn(0.0, 100.0)
+        lastTickNanos = nowNanos
 
         val mp = mediaPlayer
         val nextTime = if (mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) {
           mp.currentPosition.toDouble()
         } else {
-          state.currentTimeMs + delta.toDouble()
+          state.currentTimeMs + deltaMs
         }
 
         if (nextTime >= maxMs) {
@@ -201,7 +206,7 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
             selectedSectionIndex = activeSec,
           )
         }
-        delay(16L)
+        delay(8L)
       }
     }
   }
@@ -831,6 +836,160 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
+  // Custom Note Splash (noteSplashes.png + Sparrow XML)
+  fun loadSplashSpritesheet(uri: Uri) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "noteSplashes.png"
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          _uiState.update { state ->
+            val updated = state.customSplash.copy(
+              sheetName = name,
+              bitmap = bitmap,
+              imageBitmap = bitmap.asImageBitmap(),
+              enabled = true,
+            )
+            val msg = if (updated.byDirection.isEmpty()) {
+              "Loaded splash $name (${bitmap.width}x${bitmap.height}). Now load splash .xml."
+            } else {
+              "Custom note splashes active: $name"
+            }
+            state.copy(customSplash = updated, statusMessage = msg)
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load splash PNG: ${err.localizedMessage ?: "Invalid PNG"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun loadSplashXml(uri: Uri) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "noteSplashes.xml"
+      val result = withContext(Dispatchers.IO) {
+        runCatching {
+          val rawXml = getApplication<Application>().contentResolver.openInputStream(uri)
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: throw IllegalStateException("Could not read splash Sparrow XML.")
+          val (byDir, totalCount) = SparrowXmlParser.parseSplash(rawXml).getOrThrow()
+          Triple(rawXml, byDir, totalCount)
+        }
+      }
+      result.fold(
+        onSuccess = { (rawXml, byDir, totalCount) ->
+          _uiState.update { state ->
+            val updated = state.customSplash.copy(
+              xmlName = name,
+              rawXml = rawXml,
+              byDirection = byDir,
+              totalFrames = totalCount,
+              enabled = true,
+            )
+            val msg = if (updated.bitmap == null) {
+              "Parsed $totalCount splash frames from $name. Now load splash .png."
+            } else {
+              "Custom splashes active ($totalCount frames, ${updated.detectedDirectionCount}/4 dirs)"
+            }
+            state.copy(customSplash = updated, statusMessage = msg)
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Invalid splash XML: ${err.localizedMessage ?: "Parse error"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun toggleCustomSplashEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(customSplash = it.customSplash.copy(enabled = enabled)) }
+  }
+
+  fun clearCustomSplash() {
+    _uiState.update {
+      it.copy(
+        customSplash = CustomSplash(),
+        statusMessage = "Reset to built-in 2021 FNF bursts",
+      )
+    }
+  }
+
+  // Custom Health Icons & HUD Customization
+  fun loadHealthIcon(uri: Uri, isPlayer: Boolean) {
+    viewModelScope.launch {
+      val fallback = if (isPlayer) "icon-bf.png" else "icon-dad.png"
+      val name = resolveDisplayName(uri) ?: fallback
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          _uiState.update { state ->
+            val nextHud = if (isPlayer) {
+              state.customHud.copy(
+                bfIconName = name,
+                bfIconBitmap = bitmap,
+                bfIconImageBitmap = bitmap.asImageBitmap(),
+              )
+            } else {
+              state.customHud.copy(
+                oppIconName = name,
+                oppIconBitmap = bitmap,
+                oppIconImageBitmap = bitmap.asImageBitmap(),
+              )
+            }
+            val side = if (isPlayer) "BF" else "Opponent"
+            state.copy(
+              customHud = nextHud,
+              statusMessage = "Loaded $side icon: $name (${bitmap.width}x${bitmap.height})",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load icon PNG: ${err.localizedMessage ?: "Invalid PNG"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun clearHealthIcon(isPlayer: Boolean) {
+    _uiState.update { state ->
+      val nextHud = if (isPlayer) {
+        state.customHud.copy(bfIconName = null, bfIconBitmap = null, bfIconImageBitmap = null)
+      } else {
+        state.customHud.copy(oppIconName = null, oppIconBitmap = null, oppIconImageBitmap = null)
+      }
+      state.copy(customHud = nextHud, statusMessage = "Cleared ${if (isPlayer) "BF" else "Opponent"} health icon")
+    }
+  }
+
+  fun updateHudConfig(transform: (CustomHudConfig) -> CustomHudConfig) {
+    _uiState.update { it.copy(customHud = transform(it.customHud)) }
+  }
+
+  private suspend fun decodeArgbBitmap(uri: Uri): Result<Bitmap> = withContext(Dispatchers.IO) {
+    runCatching {
+      val opts = BitmapFactory.Options().apply {
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inMutable = false
+      }
+      val decoded = getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, opts)
+      } ?: throw IllegalStateException("Could not decode image file.")
+      if (decoded.config != Bitmap.Config.ARGB_8888) {
+        decoded.copy(Bitmap.Config.ARGB_8888, false)
+      } else {
+        decoded
+      }
+    }
+  }
+
   private fun resolveDisplayName(uri: Uri): String? = runCatching {
     getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
       val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -906,6 +1065,8 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
               events = state.modchartEvents,
               settings = settings,
               noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
               onProgress = { progress, label ->
                 _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
               },
@@ -949,6 +1110,8 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
               events = state.modchartEvents,
               settings = settings,
               noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
               onProgress = { progress, label ->
                 _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
               },

@@ -125,6 +125,26 @@ fun FunkinChartScreen(
     onResult = { uri: Uri? -> uri?.let { viewModel.loadNoteskinXml(it) } },
   )
 
+  val splashPngLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadSplashSpritesheet(it) } },
+  )
+
+  val splashXmlLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadSplashXml(it) } },
+  )
+
+  val oppIconLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadHealthIcon(it, isPlayer = false) } },
+  )
+
+  val bfIconLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadHealthIcon(it, isPlayer = true) } },
+  )
+
   val zipCreateLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
     onResult = { uri: Uri? ->
@@ -250,6 +270,8 @@ fun FunkinChartScreen(
                 showHealthBar = state.showHealthBar,
                 showSplashes = state.showSplashes,
                 noteskin = state.customNoteskin,
+                customSplash = state.customSplash,
+                customHud = state.customHud,
                 modifier = Modifier.weight(1f),
               )
               TransportBar(
@@ -272,6 +294,10 @@ fun FunkinChartScreen(
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickSplashPng = { splashPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickSplashXml = { splashXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickOppIcon = { oppIconLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickBfIcon = { bfIconLauncher.launch(arrayOf("image/png", "image/*")) },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -308,6 +334,8 @@ fun FunkinChartScreen(
               showHealthBar = state.showHealthBar,
               showSplashes = state.showSplashes,
               noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
               modifier = Modifier
                 .fillMaxWidth()
                 .height(210.dp),
@@ -332,6 +360,10 @@ fun FunkinChartScreen(
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickSplashPng = { splashPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickSplashXml = { splashXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickOppIcon = { oppIconLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickBfIcon = { bfIconLauncher.launch(arrayOf("image/png", "image/*")) },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -568,6 +600,10 @@ private fun WorkspacePane(
   onImportVSliceMeta: () -> Unit,
   onPickNoteskinPng: () -> Unit,
   onPickNoteskinXml: () -> Unit,
+  onPickSplashPng: () -> Unit,
+  onPickSplashXml: () -> Unit,
+  onPickOppIcon: () -> Unit,
+  onPickBfIcon: () -> Unit,
   onDownloadVideo: () -> Unit,
   onExportJson: () -> Unit,
   onExportVSliceMeta: () -> Unit,
@@ -654,11 +690,22 @@ private fun WorkspacePane(
 
       ChartWorkspaceTab.NOTESKIN -> NoteskinPanel(
         noteskin = state.customNoteskin,
+        customSplash = state.customSplash,
+        customHud = state.customHud,
         onPickSpritesheet = onPickNoteskinPng,
         onPickXml = onPickNoteskinXml,
         onSelectEnginePreset = viewModel::selectNoteskinEnginePreset,
         onToggleEnabled = viewModel::toggleCustomNoteskinEnabled,
         onClearNoteskin = viewModel::clearCustomNoteskin,
+        onPickSplashPng = onPickSplashPng,
+        onPickSplashXml = onPickSplashXml,
+        onToggleSplashEnabled = viewModel::toggleCustomSplashEnabled,
+        onClearSplash = viewModel::clearCustomSplash,
+        onPickOppIcon = onPickOppIcon,
+        onPickBfIcon = onPickBfIcon,
+        onClearOppIcon = { viewModel.clearHealthIcon(isPlayer = false) },
+        onClearBfIcon = { viewModel.clearHealthIcon(isPlayer = true) },
+        onUpdateHudConfig = viewModel::updateHudConfig,
         modifier = Modifier.weight(1f),
       )
 

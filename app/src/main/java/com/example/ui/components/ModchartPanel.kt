@@ -186,8 +186,13 @@ fun ModchartPanel(
             ) {
               Column {
                 Text(ev.name, style = MaterialTheme.typography.labelMedium, color = FnfTextPrimary)
+                val laneSummary = if (ev.targetLanes.isNotEmpty()) {
+                  "Arrows ${ev.targetLanes.sorted().joinToString(",")}"
+                } else {
+                  ev.target.label
+                }
                 Text(
-                  text = "${ev.target.label} | St ${ev.startStep.roundToInt()}-${ev.endStep.roundToInt()}",
+                  text = "$laneSummary | ${ev.behavior.label} | St ${ev.startStep.roundToInt()}-${ev.endStep.roundToInt()}",
                   style = MaterialTheme.typography.labelSmall,
                   color = FnfCyan,
                 )
@@ -228,7 +233,7 @@ fun ModchartPanel(
           )
 
           // Target Strum / Lane selector
-          Text("Target Lanes", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
+          Text("Target Group Presets", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -237,13 +242,48 @@ fun ModchartPanel(
           ) {
             ModchartTarget.entries.forEach { target ->
               FilterChip(
-                selected = selectedEvent.target == target,
-                onClick = { onUpdateEvent(selectedEvent.copy(target = target)) },
+                selected = selectedEvent.targetLanes.isEmpty() && selectedEvent.target == target,
+                onClick = {
+                  onUpdateEvent(selectedEvent.copy(target = target, targetLanes = emptySet()))
+                },
                 label = { Text(target.label, style = MaterialTheme.typography.labelSmall) },
                 colors = FilterChipDefaults.filterChipColors(
                   selectedContainerColor = FnfCyan,
                   selectedLabelColor = FnfBackground,
                 ),
+              )
+            }
+          }
+
+          // Multi-select individual arrow toggles (0..7)
+          Text("Edit Individual Arrows (Multi-Select)", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
+          val activeLanes = selectedEvent.effectiveLanes()
+          val laneLabels = listOf("O-L", "O-D", "O-U", "O-R", "B-L", "B-D", "B-U", "B-R")
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            laneLabels.forEachIndexed { laneIdx, lbl ->
+              val isLaneActive = laneIdx in activeLanes
+              FilterChip(
+                selected = isLaneActive,
+                onClick = {
+                  val currentSet = selectedEvent.effectiveLanes().toMutableSet()
+                  if (laneIdx in currentSet) {
+                    if (currentSet.size > 1) currentSet.remove(laneIdx)
+                  } else {
+                    currentSet.add(laneIdx)
+                  }
+                  onUpdateEvent(selectedEvent.copy(targetLanes = currentSet))
+                },
+                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = if (laneIdx < 4) FnfMagenta else FnfCyan,
+                  selectedLabelColor = if (laneIdx < 4) FnfTextPrimary else FnfBackground,
+                ),
+                modifier = Modifier.testTag("modchart_lane_toggle_$laneIdx"),
               )
             }
           }
@@ -380,11 +420,30 @@ fun ModchartPanel(
             onValueChange = { onUpdateEvent(selectedEvent.copy(scaleY = it)) },
           )
           ModSliderRow(
-            label = "Alpha",
+            label = "Strum Opacity",
             value = selectedEvent.alpha,
             range = 0f..1f,
             display = "${(selectedEvent.alpha * 100).roundToInt()}%",
             onValueChange = { onUpdateEvent(selectedEvent.copy(alpha = it)) },
+          )
+          ModSliderRow(
+            label = "Note Opacity",
+            value = selectedEvent.noteAlpha,
+            range = 0f..1f,
+            display = "${(selectedEvent.noteAlpha * 100).roundToInt()}%",
+            onValueChange = { onUpdateEvent(selectedEvent.copy(noteAlpha = it)) },
+          )
+          ToggleRow(
+            title = "Notes Visible (Keyframe State)",
+            checked = selectedEvent.notesVisible,
+            onCheckedChange = { onUpdateEvent(selectedEvent.copy(notesVisible = it)) },
+            testTag = "modchart_notes_visible_switch",
+          )
+          ToggleRow(
+            title = "Strums Visible (Keyframe State)",
+            checked = selectedEvent.strumsVisible,
+            onCheckedChange = { onUpdateEvent(selectedEvent.copy(strumsVisible = it)) },
+            testTag = "modchart_strums_visible_switch",
           )
         }
       }

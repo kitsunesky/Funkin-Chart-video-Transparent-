@@ -2,7 +2,19 @@
   "use strict";
 
   var DIR_COLORS = ["#C24B99", "#00FFFF", "#12FA05", "#F9393F"];
+  var LANE_LABELS = ["O-L", "O-D", "O-U", "O-R", "B-L", "B-D", "B-U", "B-R"];
+  var HUD_PALETTES = [
+    { id: "classic", label: "Classic", opp: "#AF66CE", bf: "#31B0D1" },
+    { id: "pico", label: "Pico/BF", opp: "#B7D855", bf: "#31B0D1" },
+    { id: "crimson", label: "Crimson/Lime", opp: "#F9393F", bf: "#12FA05" },
+    { id: "gold", label: "Gold/Violet", opp: "#FFD84A", bf: "#8A2BE2" },
+    { id: "mono", label: "Monochrome", opp: "#E6E6E6", bf: "#3A3A48" }
+  ];
   var SONG_EVENT_PRESETS = [
+    { eventName: "Change Scroll Speed", defaultVal1: "1.35", defaultVal2: "0.75" },
+    { eventName: "Change BPM", defaultVal1: "145", defaultVal2: "" },
+    { eventName: "Set Note Visibility", defaultVal1: "opp", defaultVal2: "false" },
+    { eventName: "Set Note Opacity", defaultVal1: "opp", defaultVal2: "0.35" },
     { eventName: "Add Camera Zoom", defaultVal1: "0.03", defaultVal2: "0.04" },
     { eventName: "Hey!", defaultVal1: "Both", defaultVal2: "" },
     { eventName: "Play Animation", defaultVal1: "hey", defaultVal2: "bf" },
@@ -44,6 +56,28 @@
       image: null,
       atlas: null,
       enabled: true
+    },
+    customSplash: {
+      sheetName: null,
+      xmlName: null,
+      rawXml: null,
+      image: null,
+      byDirection: null,
+      totalFrames: 0,
+      detectedDirs: 0,
+      enabled: true
+    },
+    customHud: {
+      oppIconName: null,
+      oppIcon: null,
+      bfIconName: null,
+      bfIcon: null,
+      oppBarColor: "#AF66CE",
+      bfBarColor: "#31B0D1",
+      showScoreText: true,
+      showTimeBar: true,
+      showRatingPopup: true,
+      customHudTitle: ""
     },
     exportFormat: "WEBM_ALPHA",
     exportTargetEngine: "PSYCH",
@@ -91,12 +125,20 @@
     return (name || "fnf_chart").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "fnf_chart";
   }
 
+  function normalizeModEvent(ev) {
+    if (!Array.isArray(ev.targetLanes)) ev.targetLanes = [];
+    if (ev.noteAlpha == null) ev.noteAlpha = 1;
+    if (ev.notesVisible === undefined) ev.notesVisible = true;
+    if (ev.strumsVisible === undefined) ev.strumsVisible = true;
+    return ev;
+  }
+
   function loadBundle(bundle) {
     state.isPlaying = false;
     if (state.audioEl) state.audioEl.pause();
     state.chart = FC.makeChartHelpers(JSON.parse(JSON.stringify(bundle.chart)));
     if (!Array.isArray(state.chart.events)) state.chart.events = [];
-    state.modchartEvents = JSON.parse(JSON.stringify(bundle.modchartEvents || []));
+    state.modchartEvents = JSON.parse(JSON.stringify(bundle.modchartEvents || [])).map(normalizeModEvent);
     state.selectedModId = state.modchartEvents.length ? state.modchartEvents[0].id : null;
     state.selectedSongEventId = state.chart.events.length ? state.chart.events[0].id : null;
     state.selectedSectionIndex = 0;
@@ -168,7 +210,9 @@
       showSplashes: state.showSplashes,
       showOpponent: state.showOpponent,
       showPlayer: state.showPlayer,
-      noteskin: state.noteskin
+      noteskin: state.noteskin,
+      customSplash: state.customSplash,
+      customHud: state.customHud
     });
   }
 
@@ -194,7 +238,6 @@
 
     ctx.clearRect(0, 0, w, canvas.height);
 
-    // Checkerboard rows & lanes
     for (var row = 0; row < stepCount; row++) {
       var y = row * rowH;
       for (var col = 0; col < 8; col++) {
@@ -208,11 +251,9 @@
       }
     }
 
-    // Center divider between Opp (0..3) and BF (4..7)
     ctx.fillStyle = "#FF2A7A";
     ctx.fillRect(colW * 4 - 1.5, 0, 3, canvas.height);
 
-    // Song Events markers in current section
     var secEvents = chart.events || [];
     for (var ei = 0; ei < secEvents.length; ei++) {
       var ev = secEvents[ei];
@@ -229,7 +270,6 @@
       ctx.fillText("EV", 14, ey + 15);
     }
 
-    // Draw notes + sustain tails inside section
     sec.notes.forEach(function (note) {
       var relStep = (note.strumTimeMs - secStart) / stepMs;
       if (relStep < -0.5 || relStep >= stepCount + 0.5) return;
@@ -264,7 +304,6 @@
       }
     });
 
-    // Playhead indicator line
     var curStep = chart.timeToStep(state.currentTimeMs);
     var secStartStep = 0;
     for (var i = 0; i < secIdx; i++) {
@@ -278,7 +317,6 @@
       ctx.fillRect(0, py - 1.5, w, 3);
     }
 
-    // Selected note bar
     var selBar = el("selected-note-bar");
     var foundSel = findSelectedNote();
     if (foundSel) {
@@ -362,9 +400,11 @@
     list.innerHTML = "";
 
     state.modchartEvents.forEach(function (ev) {
+      normalizeModEvent(ev);
       var item = document.createElement("div");
       item.className = "fc-list-item" + (ev.id === state.selectedModId ? " selected" : "");
-      item.innerHTML = "<span><b>" + ev.name + "</b> (" + ev.target + ")</span><span>ST " + ev.startStep + "-" + ev.endStep + "</span>";
+      var laneTag = ev.targetLanes && ev.targetLanes.length ? "L" + ev.targetLanes.join(",") : ev.target;
+      item.innerHTML = "<span><b>" + ev.name + "</b> (" + laneTag + ")</span><span>" + ev.behavior + " | ST " + ev.startStep + "-" + ev.endStep + "</span>";
       item.onclick = function () {
         state.selectedModId = ev.id;
         refreshModchartPanel();
@@ -378,6 +418,7 @@
       inspector.hidden = true;
       return;
     }
+    normalizeModEvent(sel);
     inspector.hidden = false;
     el("mod-name").value = sel.name;
     el("mod-target").value = sel.target;
@@ -386,11 +427,43 @@
     el("mod-easing").value = sel.easing;
     el("mod-behavior").value = sel.behavior;
 
-    var sliderKeys = ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha"];
+    var pillsWrap = el("mod-lane-pills");
+    pillsWrap.innerHTML = "";
+    var activeLanes = FC.effectiveLanesForEvent(sel);
+    LANE_LABELS.forEach(function (lbl, laneIdx) {
+      var active = activeLanes.indexOf(laneIdx) >= 0;
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "fc-chip" + (active ? (laneIdx < 4 ? " fc-chip-active-magenta" : " fc-chip-active") : "");
+      chip.textContent = lbl;
+      chip.onclick = function () {
+        var next = activeLanes.slice();
+        var pos = next.indexOf(laneIdx);
+        if (pos >= 0) {
+          if (next.length > 1) next.splice(pos, 1);
+        } else {
+          next.push(laneIdx);
+        }
+        next.sort(function (a, b) { return a - b; });
+        sel.targetLanes = next;
+        refreshModchartPanel();
+        renderStage();
+      };
+      pillsWrap.appendChild(chip);
+    });
+
+    var sliderKeys = ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"];
     sliderKeys.forEach(function (k) {
       el("mod-" + k).value = String(sel[k]);
-      el("val-" + k).textContent = k === "scaleX" || k === "scaleY" || k === "alpha" ? Number(sel[k]).toFixed(2) : (k === "waveSpeed" ? Number(sel[k]).toFixed(1) : String(Math.round(sel[k])));
+      el("val-" + k).textContent = k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha"
+        ? Number(sel[k]).toFixed(2)
+        : (k === "waveSpeed" ? Number(sel[k]).toFixed(1) : String(Math.round(sel[k])));
     });
+
+    el("btn-mod-notes-vis").classList.toggle("fc-chip-active", sel.notesVisible !== false);
+    el("btn-mod-notes-vis").textContent = sel.notesVisible !== false ? "Notes Visible: ON" : "Notes Visible: OFF";
+    el("btn-mod-strums-vis").classList.toggle("fc-chip-active", sel.strumsVisible !== false);
+    el("btn-mod-strums-vis").textContent = sel.strumsVisible !== false ? "Strums Visible: ON" : "Strums Visible: OFF";
   }
 
   function refreshEventsPanel() {
@@ -462,6 +535,43 @@
     }
     el("noteskin-status").textContent = msg.join(" | ");
     FC.renderNoteskinPreview(el("noteskin-preview-canvas"), nk);
+
+    // Custom Splash diagnostics
+    var sp = state.customSplash;
+    el("btn-toggle-splash").textContent = sp.enabled ? "Splash Enabled: ON" : "Splash Enabled: OFF";
+    var spMsg = [];
+    spMsg.push("Splash PNG: " + (sp.sheetName || "Built-in burst"));
+    spMsg.push("Splash XML: " + (sp.xmlName ? sp.xmlName + " (" + sp.detectedDirs + "/4 dirs, " + sp.totalFrames + " frames)" : "Not loaded"));
+    el("splash-status").textContent = spMsg.join(" | ");
+    FC.renderSplashPreview(el("splash-preview-canvas"), sp);
+
+    // Custom Health Icons & HUD diagnostics
+    var hud = state.customHud;
+    el("btn-clear-opp-icon").hidden = !hud.oppIcon;
+    el("btn-clear-bf-icon").hidden = !hud.bfIcon;
+    el("hud-icon-status").textContent =
+      "Opp Icon: " + (hud.oppIconName || "Default") + " | BF Icon: " + (hud.bfIconName || "Default");
+
+    var palRow = el("hud-palette-chips");
+    palRow.innerHTML = "";
+    HUD_PALETTES.forEach(function (pal) {
+      var active = hud.oppBarColor === pal.opp && hud.bfBarColor === pal.bf;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fc-chip" + (active ? " fc-chip-active" : "");
+      btn.textContent = pal.label;
+      btn.onclick = function () {
+        hud.oppBarColor = pal.opp;
+        hud.bfBarColor = pal.bf;
+        refreshAll();
+      };
+      palRow.appendChild(btn);
+    });
+
+    el("input-hud-title").value = hud.customHudTitle || "";
+    el("chip-hud-score").classList.toggle("fc-chip-active", hud.showScoreText !== false);
+    el("chip-hud-timebar").classList.toggle("fc-chip-active", hud.showTimeBar !== false);
+    el("chip-hud-popup").classList.toggle("fc-chip-active", hud.showRatingPopup !== false);
   }
 
   function refreshExportEngineChips() {
@@ -585,6 +695,8 @@
       chart: state.chart,
       modchartEvents: state.modchartEvents,
       noteskin: state.noteskin,
+      customSplash: state.customSplash,
+      customHud: state.customHud,
       width: width,
       height: height,
       fps: fps,
@@ -618,8 +730,15 @@
     }
   }
 
+  function loadImageFile(file, onLoaded, onError) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () { onLoaded(img); };
+    img.onerror = onError;
+    img.src = url;
+  }
+
   function wireUi() {
-    // Tabs
     document.querySelectorAll(".fc-tab").forEach(function (tabBtn) {
       tabBtn.onclick = function () {
         var name = tabBtn.getAttribute("data-tab");
@@ -634,7 +753,6 @@
       document.querySelector('.fc-tab[data-tab="export"]').click();
     };
 
-    // Transport
     el("btn-play-pause").onclick = togglePlayPause;
     el("btn-stop").onclick = stopPlayback;
     el("playback-scrubber").oninput = function (e) {
@@ -642,26 +760,11 @@
       if (state.audioEl) state.audioEl.currentTime = state.currentTimeMs / 1000;
       refreshAll();
     };
-    el("chip-downscroll").onclick = function () {
-      state.downscroll = !state.downscroll;
-      refreshAll();
-    };
-    el("chip-middlescroll").onclick = function () {
-      state.middlescroll = !state.middlescroll;
-      refreshAll();
-    };
-    el("chip-healthbar").onclick = function () {
-      state.showHealthBar = !state.showHealthBar;
-      refreshAll();
-    };
-    el("chip-splashes").onclick = function () {
-      state.showSplashes = !state.showSplashes;
-      refreshAll();
-    };
-    el("chip-alpha-grid").onclick = function () {
-      state.showAlphaGrid = !state.showAlphaGrid;
-      refreshAll();
-    };
+    el("chip-downscroll").onclick = function () { state.downscroll = !state.downscroll; refreshAll(); };
+    el("chip-middlescroll").onclick = function () { state.middlescroll = !state.middlescroll; refreshAll(); };
+    el("chip-healthbar").onclick = function () { state.showHealthBar = !state.showHealthBar; refreshAll(); };
+    el("chip-splashes").onclick = function () { state.showSplashes = !state.showSplashes; refreshAll(); };
+    el("chip-alpha-grid").onclick = function () { state.showAlphaGrid = !state.showAlphaGrid; refreshAll(); };
 
     window.addEventListener("keydown", function (e) {
       if (e.code === "Space" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
@@ -670,7 +773,6 @@
       }
     });
 
-    // Import JSON (Multi-Engine)
     el("input-import-json").onchange = function (e) {
       var file = e.target.files[0];
       if (!file) return;
@@ -693,7 +795,6 @@
       e.target.value = "";
     };
 
-    // Grid interactions
     el("btn-prev-sec").onclick = function () {
       state.selectedSectionIndex = Math.max(0, state.selectedSectionIndex - 1);
       state.currentTimeMs = state.chart.sectionStartTimesMs()[state.selectedSectionIndex] || 0;
@@ -792,7 +893,6 @@
       refreshAll();
     };
 
-    // Modchart Presets & Inspector
     var presetRow = el("mod-preset-row");
     FC.MOD_PRESETS.forEach(function (name) {
       var btn = document.createElement("button");
@@ -801,7 +901,7 @@
       btn.textContent = "+ " + name;
       btn.onclick = function () {
         var curStep = Math.floor(state.chart.timeToStep(state.currentTimeMs));
-        var ev = FC.createPresetEvent(name, curStep);
+        var ev = normalizeModEvent(FC.createPresetEvent(name, curStep));
         state.modchartEvents.push(ev);
         state.selectedModId = ev.id;
         refreshAll();
@@ -811,7 +911,7 @@
 
     el("btn-add-blank-mod").onclick = function () {
       var curStep = Math.floor(state.chart.timeToStep(state.currentTimeMs));
-      var ev = FC.createPresetEvent("Strum Mod", curStep);
+      var ev = normalizeModEvent(FC.createPresetEvent("Strum Mod", curStep));
       ev.name = "Custom Mod";
       state.modchartEvents.push(ev);
       state.selectedModId = ev.id;
@@ -828,23 +928,32 @@
       if (!ev) return;
       fn(ev);
       renderStage();
-      el("hud-counts").textContent = "Notes: " + state.chart.allNotesSorted().length + " | Mods: " + state.modchartEvents.length;
+      el("hud-counts").textContent = "Notes: " + state.chart.allNotesSorted().length + " | Mods: " + state.modchartEvents.length + " | Ev: " + state.chart.events.length;
     }
 
     el("mod-name").oninput = function (e) { updateSelectedMod(function (ev) { ev.name = e.target.value; refreshModchartPanel(); }); };
-    el("mod-target").onchange = function (e) { updateSelectedMod(function (ev) { ev.target = e.target.value; refreshModchartPanel(); }); };
+    el("mod-target").onchange = function (e) { updateSelectedMod(function (ev) { ev.target = e.target.value; ev.targetLanes = []; refreshModchartPanel(); }); };
     el("mod-start-step").oninput = function (e) { updateSelectedMod(function (ev) { ev.startStep = Number(e.target.value || 0); }); };
     el("mod-end-step").oninput = function (e) { updateSelectedMod(function (ev) { ev.endStep = Number(e.target.value || 1); }); };
     el("mod-easing").onchange = function (e) { updateSelectedMod(function (ev) { ev.easing = e.target.value; }); };
-    el("mod-behavior").onchange = function (e) { updateSelectedMod(function (ev) { ev.behavior = e.target.value; }); };
+    el("mod-behavior").onchange = function (e) { updateSelectedMod(function (ev) { ev.behavior = e.target.value; refreshModchartPanel(); }); };
 
-    ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha"].forEach(function (k) {
+    ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"].forEach(function (k) {
       el("mod-" + k).oninput = function (e) {
         var v = Number(e.target.value);
-        el("val-" + k).textContent = k === "scaleX" || k === "scaleY" || k === "alpha" ? v.toFixed(2) : (k === "waveSpeed" ? v.toFixed(1) : String(Math.round(v)));
+        el("val-" + k).textContent = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
+          ? v.toFixed(2)
+          : (k === "waveSpeed" ? v.toFixed(1) : String(Math.round(v)));
         updateSelectedMod(function (ev) { ev[k] = v; });
       };
     });
+
+    el("btn-mod-notes-vis").onclick = function () {
+      updateSelectedMod(function (ev) { ev.notesVisible = !(ev.notesVisible !== false); refreshModchartPanel(); });
+    };
+    el("btn-mod-strums-vis").onclick = function () {
+      updateSelectedMod(function (ev) { ev.strumsVisible = !(ev.strumsVisible !== false); refreshModchartPanel(); });
+    };
 
     // Song Events Presets & Inspector
     var songEventPresetRow = el("song-event-preset-row");
@@ -910,19 +1019,13 @@
     el("input-skin-png").onchange = function (e) {
       var file = e.target.files[0];
       if (!file) return;
-      var url = URL.createObjectURL(file);
-      var img = new Image();
-      img.onload = function () {
+      loadImageFile(file, function (img) {
         state.noteskin.image = img;
         state.noteskin.sheetName = file.name;
         state.noteskin.enabled = true;
         refreshAll();
         showToast("Loaded spritesheet " + file.name);
-      };
-      img.onerror = function () {
-        showToast("Failed to decode PNG spritesheet");
-      };
-      img.src = url;
+      }, function () { showToast("Failed to decode PNG spritesheet"); });
       e.target.value = "";
     };
     el("input-skin-xml").onchange = function (e) {
@@ -942,10 +1045,7 @@
       });
       e.target.value = "";
     };
-    el("btn-toggle-skin").onclick = function () {
-      state.noteskin.enabled = !state.noteskin.enabled;
-      refreshAll();
-    };
+    el("btn-toggle-skin").onclick = function () { state.noteskin.enabled = !state.noteskin.enabled; refreshAll(); };
     el("btn-clear-skin").onclick = function () {
       state.noteskin.image = null;
       state.noteskin.atlas = null;
@@ -955,43 +1055,108 @@
       refreshAll();
     };
 
+    // Custom Note Splash
+    el("input-splash-png").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      loadImageFile(file, function (img) {
+        state.customSplash.image = img;
+        state.customSplash.sheetName = file.name;
+        state.customSplash.enabled = true;
+        refreshAll();
+        showToast("Loaded splash PNG " + file.name);
+      }, function () { showToast("Failed to decode splash PNG"); });
+      e.target.value = "";
+    };
+    el("input-splash-xml").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      file.text().then(function (xml) {
+        try {
+          var parsed = FC.parseSplashXml(xml);
+          state.customSplash.rawXml = xml;
+          state.customSplash.xmlName = file.name;
+          state.customSplash.byDirection = parsed.byDirection;
+          state.customSplash.totalFrames = parsed.totalFrames;
+          state.customSplash.detectedDirs = parsed.detectedDirs;
+          state.customSplash.enabled = true;
+          refreshAll();
+          showToast("Parsed splash XML (" + parsed.totalFrames + " frames)");
+        } catch (err) {
+          showToast("Splash XML error: " + err.message);
+        }
+      });
+      e.target.value = "";
+    };
+    el("btn-toggle-splash").onclick = function () { state.customSplash.enabled = !state.customSplash.enabled; refreshAll(); };
+    el("btn-clear-splash").onclick = function () {
+      state.customSplash.image = null;
+      state.customSplash.byDirection = null;
+      state.customSplash.rawXml = null;
+      state.customSplash.sheetName = null;
+      state.customSplash.xmlName = null;
+      state.customSplash.totalFrames = 0;
+      state.customSplash.detectedDirs = 0;
+      refreshAll();
+    };
+
+    // Custom Health Icons & HUD
+    el("input-opp-icon").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      loadImageFile(file, function (img) {
+        state.customHud.oppIcon = img;
+        state.customHud.oppIconName = file.name;
+        refreshAll();
+        showToast("Loaded opponent health icon " + file.name);
+      }, function () { showToast("Invalid opponent icon PNG"); });
+      e.target.value = "";
+    };
+    el("input-bf-icon").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      loadImageFile(file, function (img) {
+        state.customHud.bfIcon = img;
+        state.customHud.bfIconName = file.name;
+        refreshAll();
+        showToast("Loaded BF health icon " + file.name);
+      }, function () { showToast("Invalid BF icon PNG"); });
+      e.target.value = "";
+    };
+    el("btn-clear-opp-icon").onclick = function () {
+      state.customHud.oppIcon = null;
+      state.customHud.oppIconName = null;
+      refreshAll();
+    };
+    el("btn-clear-bf-icon").onclick = function () {
+      state.customHud.bfIcon = null;
+      state.customHud.bfIconName = null;
+      refreshAll();
+    };
+    el("input-hud-title").oninput = function (e) {
+      state.customHud.customHudTitle = e.target.value;
+      renderStage();
+    };
+    el("chip-hud-score").onclick = function () { state.customHud.showScoreText = !(state.customHud.showScoreText !== false); refreshAll(); };
+    el("chip-hud-timebar").onclick = function () { state.customHud.showTimeBar = !(state.customHud.showTimeBar !== false); refreshAll(); };
+    el("chip-hud-popup").onclick = function () { state.customHud.showRatingPopup = !(state.customHud.showRatingPopup !== false); refreshAll(); };
+
     // Section Panel
-    el("btn-sec-musthit").onclick = function () {
-      var s = state.chart.sections[state.selectedSectionIndex];
-      s.mustHitSection = !s.mustHitSection;
-      refreshAll();
-    };
-    el("btn-sec-altanim").onclick = function () {
-      var s = state.chart.sections[state.selectedSectionIndex];
-      s.altAnim = !s.altAnim;
-      refreshAll();
-    };
-    el("btn-sec-changebpm").onclick = function () {
-      var s = state.chart.sections[state.selectedSectionIndex];
-      s.changeBpm = !s.changeBpm;
-      refreshAll();
-    };
-    el("input-sec-bpm").onchange = function (e) {
-      var s = state.chart.sections[state.selectedSectionIndex];
-      s.bpm = Math.max(20, Number(e.target.value || state.chart.bpm));
-      refreshAll();
-    };
+    el("btn-sec-musthit").onclick = function () { state.chart.sections[state.selectedSectionIndex].mustHitSection = !state.chart.sections[state.selectedSectionIndex].mustHitSection; refreshAll(); };
+    el("btn-sec-altanim").onclick = function () { state.chart.sections[state.selectedSectionIndex].altAnim = !state.chart.sections[state.selectedSectionIndex].altAnim; refreshAll(); };
+    el("btn-sec-changebpm").onclick = function () { state.chart.sections[state.selectedSectionIndex].changeBpm = !state.chart.sections[state.selectedSectionIndex].changeBpm; refreshAll(); };
+    el("input-sec-bpm").onchange = function (e) { state.chart.sections[state.selectedSectionIndex].bpm = Math.max(20, Number(e.target.value || state.chart.bpm)); refreshAll(); };
     el("btn-copy-prev-sec").onclick = function () {
       if (state.selectedSectionIndex <= 0) return;
       var starts = state.chart.sectionStartTimesMs();
       var delta = starts[state.selectedSectionIndex] - starts[state.selectedSectionIndex - 1];
       var prev = state.chart.sections[state.selectedSectionIndex - 1];
       var cur = state.chart.sections[state.selectedSectionIndex];
-      cur.notes = prev.notes.map(function (n) {
-        return Object.assign({}, n, { id: FC.nextId(), strumTimeMs: n.strumTimeMs + delta });
-      });
+      cur.notes = prev.notes.map(function (n) { return Object.assign({}, n, { id: FC.nextId(), strumTimeMs: n.strumTimeMs + delta }); });
       refreshAll();
     };
     el("btn-swap-sides").onclick = function () {
-      var cur = state.chart.sections[state.selectedSectionIndex];
-      cur.notes.forEach(function (n) {
-        n.lane = n.lane < 4 ? n.lane + 4 : n.lane - 4;
-      });
+      state.chart.sections[state.selectedSectionIndex].notes.forEach(function (n) { n.lane = n.lane < 4 ? n.lane + 4 : n.lane - 4; });
       refreshAll();
     };
     el("btn-clear-sec").onclick = function () {

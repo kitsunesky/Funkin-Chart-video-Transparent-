@@ -519,11 +519,8 @@
       "function onStepHit()"
     ];
     events.forEach(function (ev, idx) {
-      var lanes = [];
-      for (var l = 0; l <= 7; l++) {
-        if (FC.targetMatchesLane(ev.target, l)) lanes.push(l);
-      }
-      var durSec = (Math.max(1, ev.endStep - ev.startStep) * (FC.stepCrochetMs(chart.bpm) / 1000)).toFixed(3);
+      var lanes = FC.effectiveLanesForEvent ? FC.effectiveLanesForEvent(ev) : [];
+      var durSec = (Math.max(0.05, ev.endStep - ev.startStep) * (FC.stepCrochetMs(chart.bpm) / 1000)).toFixed(3);
       var ease = luaEase[ev.easing] || "linear";
       lines.push("  if curStep == " + Math.round(ev.startStep) + " then -- " + ev.name);
       lanes.forEach(function (lane) {
@@ -531,7 +528,13 @@
         if (ev.offsetX) lines.push("    noteTweenX('" + tag + "_x', " + lane + ", defaultStrumX[" + lane + "] + " + ev.offsetX + ", " + durSec + ", '" + ease + "')");
         if (ev.offsetY) lines.push("    noteTweenY('" + tag + "_y', " + lane + ", defaultStrumY[" + lane + "] + " + ev.offsetY + ", " + durSec + ", '" + ease + "')");
         if (ev.angleDeg) lines.push("    noteTweenAngle('" + tag + "_ang', " + lane + ", " + ev.angleDeg + ", " + durSec + ", '" + ease + "')");
-        if (ev.alpha !== 1) lines.push("    noteTweenAlpha('" + tag + "_a', " + lane + ", " + ev.alpha + ", " + durSec + ", '" + ease + "')");
+        var strumAlpha = ev.strumsVisible === false ? 0 : (ev.alpha != null ? ev.alpha : 1);
+        if (strumAlpha !== 1) lines.push("    noteTweenAlpha('" + tag + "_a', " + lane + ", " + strumAlpha + ", " + durSec + ", '" + ease + "')");
+        if (ev.notesVisible === false) {
+          lines.push("    -- Hide notes on lane " + lane + " (noteAlpha = 0)");
+        } else if (ev.noteAlpha != null && ev.noteAlpha !== 1) {
+          lines.push("    -- Set note opacity on lane " + lane + " to " + ev.noteAlpha);
+        }
       });
       lines.push("  end");
     });

@@ -14,8 +14,7 @@
   var DIRECTIONS = ["left", "down", "up", "right"];
   var COLORS = { left: "purple", down: "blue", up: "green", right: "red" };
 
-  function parseSparrowXml(rawXml, preset) {
-    preset = preset || "AUTO";
+  function parseRawSubTextures(rawXml) {
     var cleaned = rawXml.trim().replace(/^\uFEFF/, "");
     var doc = new DOMParser().parseFromString(cleaned, "application/xml");
     var atlasEl = doc.querySelector("TextureAtlas");
@@ -53,7 +52,10 @@
     });
 
     if (!subTextures.length) throw new Error("No <SubTexture> entries found in Sparrow XML.");
+    return { imagePathHint: imagePathHint, subTextures: subTextures };
+  }
 
+  function groupSubTextures(subTextures) {
     var grouped = {};
     var normalized = {};
     subTextures.forEach(function (st) {
@@ -65,25 +67,33 @@
       if (!normalized[norm]) normalized[norm] = [];
       normalized[norm].push(st);
     });
-
     Object.keys(grouped).forEach(function (k) { grouped[k].sort(function (a, b) { return a.name.localeCompare(b.name); }); });
     Object.keys(normalized).forEach(function (k) { normalized[k].sort(function (a, b) { return a.name.localeCompare(b.name); }); });
+    return { grouped: grouped, normalized: normalized };
+  }
 
-    function findAnim(candidates) {
-      for (var i = 0; i < candidates.length; i++) {
-        var c = candidates[i].toLowerCase();
-        if (grouped[c] && grouped[c].length) return grouped[c];
-        if (normalized[c] && normalized[c].length) return normalized[c];
-      }
-      for (var j = 0; j < candidates.length; j++) {
-        var key = candidates[j].toLowerCase();
-        var keys = Object.keys(normalized);
-        for (var m = 0; m < keys.length; m++) {
-          if (keys[m].indexOf(key) >= 0 && normalized[keys[m]].length) return normalized[keys[m]];
-        }
-      }
-      return [];
+  function findAnim(grouped, normalized, candidates) {
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i].toLowerCase();
+      if (grouped[c] && grouped[c].length) return grouped[c];
+      if (normalized[c] && normalized[c].length) return normalized[c];
     }
+    for (var j = 0; j < candidates.length; j++) {
+      var key = candidates[j].toLowerCase();
+      var keys = Object.keys(normalized);
+      for (var m = 0; m < keys.length; m++) {
+        if (keys[m].indexOf(key) >= 0 && normalized[keys[m]].length) return normalized[keys[m]];
+      }
+    }
+    return [];
+  }
+
+  function parseSparrowXml(rawXml, preset) {
+    preset = preset || "AUTO";
+    var parsed = parseRawSubTextures(rawXml);
+    var groups = groupSubTextures(parsed.subTextures);
+    var grouped = groups.grouped;
+    var normalized = groups.normalized;
 
     var byDirection = {};
     DIRECTIONS.forEach(function (dirName) {
@@ -107,12 +117,12 @@
       holdEndCandidates.push(colorName + " hold end", colorName + " end hold", dirName + " hold end", dirName + " end hold", "hold end " + dirName, "holdend" + dirName, dirName + " tail", colorName + " tail");
 
       byDirection[dirName] = {
-        idleReceptor: findAnim(idleCandidates),
-        pressReceptor: findAnim(pressCandidates),
-        confirmReceptor: findAnim(confirmCandidates),
-        noteArrow: findAnim(noteCandidates),
-        holdPiece: findAnim(holdPieceCandidates),
-        holdEnd: findAnim(holdEndCandidates)
+        idleReceptor: findAnim(grouped, normalized, idleCandidates),
+        pressReceptor: findAnim(grouped, normalized, pressCandidates),
+        confirmReceptor: findAnim(grouped, normalized, confirmCandidates),
+        noteArrow: findAnim(grouped, normalized, noteCandidates),
+        holdPiece: findAnim(grouped, normalized, holdPieceCandidates),
+        holdEnd: findAnim(grouped, normalized, holdEndCandidates)
       };
     });
 
@@ -120,13 +130,70 @@
     var detectedReceptors = DIRECTIONS.filter(function (d) { return byDirection[d].idleReceptor.length > 0; }).length;
 
     return {
-      subTextures: subTextures,
+      subTextures: parsed.subTextures,
       byDirection: byDirection,
-      imagePathHint: imagePathHint,
+      imagePathHint: parsed.imagePathHint,
       enginePreset: preset,
       detectedNotes: detectedNotes,
       detectedReceptors: detectedReceptors
     };
+  }
+
+  function parseSplashXml(rawXml) {
+    var parsed = parseRawSubTextures(rawXml);
+    var groups = groupSubTextures(parsed.subTextures);
+    var grouped = groups.grouped;
+    var normalized = groups.normalized;
+
+    var byDirection = {};
+    DIRECTIONS.forEach(function (dirName) {
+      var colorName = COLORS[dirName];
+      var candidates = [
+        "note splash " + colorName + " 1",
+        "note splash " + colorName + " 2",
+        "note splash " + colorName,
+        colorName + " splash",
+        "splash " + colorName,
+        "note splash " + dirName + " 1",
+        "note splash " + dirName,
+        dirName + " splash",
+        "splash " + dirName,
+        colorName,
+        dirName
+      ];
+      var exact = findAnim(grouped, normalized, candidates);
+      if (!exact.length) {
+        var keys = Object.keys(normalized);
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i].indexOf("splash") >= 0 && normalized[keys[i]].length) {
+            exact = normalized[keys[i]];
+            break;
+          }
+        }
+      }
+      byDirection[dirName] = exact;
+    });
+
+    var detectedDirs = DIRECTIONS.filter(function (d) { return byDirection[d].length > 0; }).length;
+    return {
+      byDirection: byDirection,
+      totalFrames: parsed.subTextures.length,
+      detectedDirs: detectedDirs
+    };
+  }
+
+  function splashFrameAt(customSplash, dirName, progress) {
+    if (!customSplash || !customSplash.byDirection) return null;
+    var frames = customSplash.byDirection[dirName] || [];
+    if (!frames.length) {
+      for (var i = 0; i < DIRECTIONS.length; i++) {
+        var cand = customSplash.byDirection[DIRECTIONS[i]];
+        if (cand && cand.length) { frames = cand; break; }
+      }
+    }
+    if (!frames.length) return null;
+    var idx = Math.max(0, Math.min(frames.length - 1, Math.floor(Math.max(0, Math.min(0.999, progress)) * frames.length)));
+    return frames[idx];
   }
 
   function frameAt(frames, timeMs, fps) {
@@ -138,5 +205,7 @@
 
   FC.NOTESKIN_PRESETS = NOTESKIN_PRESETS;
   FC.parseSparrowXml = parseSparrowXml;
+  FC.parseSplashXml = parseSplashXml;
+  FC.splashFrameAt = splashFrameAt;
   FC.frameAt = frameAt;
 })(window.FunkinChart = window.FunkinChart || {});

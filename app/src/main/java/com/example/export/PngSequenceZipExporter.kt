@@ -1,6 +1,9 @@
 package com.example.export
 
 import android.graphics.Bitmap
+import com.example.model.CustomHudConfig
+import com.example.model.CustomNoteskin
+import com.example.model.CustomSplash
 import com.example.model.ExportResolution
 import com.example.model.FnfChart
 import com.example.model.ModchartEvent
@@ -36,7 +39,9 @@ object PngSequenceZipExporter {
     chart: FnfChart,
     events: List<ModchartEvent>,
     settings: ExportSettings,
-    noteskin: com.example.model.CustomNoteskin? = null,
+    noteskin: CustomNoteskin? = null,
+    customSplash: CustomSplash? = null,
+    customHud: CustomHudConfig = CustomHudConfig(),
     onProgress: (Float, String) -> Unit,
   ) = withContext(Dispatchers.Default) {
     val fps = settings.fps.coerceIn(15, 60)
@@ -75,6 +80,8 @@ object PngSequenceZipExporter {
           showHealthBar = settings.showHealthBar,
           showSplashes = settings.showSplashes,
           noteskin = noteskin,
+          customSplash = customSplash,
+          customHud = customHud,
         )
         frameBuffer.reset()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, frameBuffer)

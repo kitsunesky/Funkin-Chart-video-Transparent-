@@ -69,6 +69,101 @@
     ctx.restore();
   }
 
+  function drawHealthIcon(ctx, iconImg, cx, cy, size, isLosing, flipX) {
+    var w = iconImg.width;
+    var h = iconImg.height;
+    var hasTwoFrames = w >= h * 1.75;
+    var sx = hasTwoFrames && isLosing ? Math.floor(w / 2) : 0;
+    var sw = hasTwoFrames ? Math.floor(w / 2) : w;
+    var aspect = sw / Math.max(1, h);
+    var drawH = size;
+    var drawW = drawH * aspect;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(iconImg, sx, 0, sw, h, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  // Smooth continuous integral timeline for "Change Scroll Speed" events
+  function createScrollTimeline(chart) {
+    var baseSpeed = Math.max(0.2, Math.min(10, chart.speed || 2.4));
+    var sorted = (chart.events || [])
+      .filter(function (ev) {
+        var key = String(ev.eventName || "").toLowerCase();
+        return key === "change scroll speed" || key === "scroll speed";
+      })
+      .slice()
+      .sort(function (a, b) { return a.timeMs - b.timeMs; });
+
+    var segments = [];
+    var curTime = 0;
+    var curSpeed = baseSpeed;
+    var curIntegral = 0;
+
+    function integrateRamp(s0, s1, dur, elapsed) {
+      if (elapsed <= 0) return 0;
+      if (elapsed >= dur) return (s0 + s1) * 0.5 * dur;
+      var u = elapsed / dur;
+      return s0 * elapsed + (s1 - s0) * (elapsed * 0.5 - (dur / (2 * Math.PI)) * Math.sin(Math.PI * u));
+    }
+
+    for (var i = 0; i < sorted.length; i++) {
+      var ev = sorted[i];
+      var t0 = Math.max(curTime, ev.timeMs || 0);
+      if (t0 > curTime) {
+        segments.push({ tStart: curTime, tEnd: t0, s0: curSpeed, s1: curSpeed, startIntegral: curIntegral, isRamp: false });
+        curIntegral += curSpeed * (t0 - curTime);
+        curTime = t0;
+      }
+      var mult = parseFloat(ev.value1);
+      if (isNaN(mult)) mult = 1.0;
+      var targetSpeed = Math.max(0.2, Math.min(10, baseSpeed * Math.max(0.15, Math.min(4.0, mult))));
+      var durSec = parseFloat(ev.value2);
+      if (isNaN(durSec)) durSec = 0.6;
+      var durMs = Math.max(0, Math.min(8000, durSec * 1000));
+      if (durMs > 1 && Math.abs(targetSpeed - curSpeed) > 0.001) {
+        var t1 = t0 + durMs;
+        segments.push({ tStart: t0, tEnd: t1, s0: curSpeed, s1: targetSpeed, startIntegral: curIntegral, isRamp: true });
+        curIntegral += integrateRamp(curSpeed, targetSpeed, durMs, durMs);
+        curTime = t1;
+      }
+      curSpeed = targetSpeed;
+    }
+    segments.push({ tStart: curTime, tEnd: 1e12, s0: curSpeed, s1: curSpeed, startIntegral: curIntegral, isRamp: false });
+
+    function cumulativeSpeedTime(timeMs) {
+      for (var i = 0; i < segments.length; i++) {
+        var seg = segments[i];
+        if (timeMs <= seg.tEnd || i === segments.length - 1) {
+          var elapsed = Math.max(0, timeMs - seg.tStart);
+          if (!seg.isRamp) return seg.startIntegral + seg.s0 * elapsed;
+          return seg.startIntegral + integrateRamp(seg.s0, seg.s1, Math.max(1, seg.tEnd - seg.tStart), elapsed);
+        }
+      }
+      return curIntegral;
+    }
+
+    function speedAt(timeMs) {
+      for (var i = 0; i < segments.length; i++) {
+        var seg = segments[i];
+        if (timeMs <= seg.tEnd || i === segments.length - 1) {
+          if (!seg.isRamp) return seg.s0;
+          var u = Math.max(0, Math.min(1, (timeMs - seg.tStart) / Math.max(1, seg.tEnd - seg.tStart)));
+          var eased = -(Math.cos(Math.PI * u) - 1) / 2;
+          return seg.s0 + (seg.s1 - seg.s0) * eased;
+        }
+      }
+      return curSpeed;
+    }
+
+    return {
+      cumulativeSpeedTime: cumulativeSpeedTime,
+      speedAt: speedAt
+    };
+  }
+
   function evaluateLaneHit(lane, allNotes, timeMs) {
     var bestHold = null;
     var bestTap = null;
@@ -125,9 +220,14 @@
     return { active: false, progress: 0, isHolding: false, isHurt: false };
   }
 
-  function evaluateHealthAndCombo(allNotes, timeMs) {
+  function evaluateHudStats(allNotes, timeMs) {
     var hp = 1.0;
     var combo = 0;
+    var score = 0;
+    var misses = 0;
+    var hitCount = 0;
+    var lastHitTime = -1e9;
+    var lastRating = "Sick!!";
     for (var i = 0; i < allNotes.length; i++) {
       var n = allNotes[i];
       if (n.strumTimeMs > timeMs) break;
@@ -136,16 +236,47 @@
         if (isHurt) {
           hp = Math.max(0.05, hp - 0.28);
           combo = 0;
+          misses += 1;
+          score = Math.max(0, score - 150);
+          lastHitTime = n.strumTimeMs;
+          lastRating = "Miss";
         } else {
           var holdBonus = n.sustainLengthMs > 10 ? 0.04 * Math.max(0, Math.min(1, (timeMs - n.strumTimeMs) / n.sustainLengthMs)) : 0;
           hp = Math.min(1.96, hp + 0.045 + holdBonus);
           combo++;
+          hitCount++;
+          score += 350 + (n.sustainLengthMs > 10 ? 75 : 0);
+          lastHitTime = n.strumTimeMs;
+          lastRating = "Sick!!";
         }
       } else if (hp > 0.3) {
         hp = Math.max(0.3, hp - 0.015);
       }
     }
-    return { hp: hp, combo: combo };
+    var acc = hitCount + misses > 0 ? (hitCount / (hitCount + misses)) * 100 : 100;
+    return {
+      hp: hp,
+      combo: combo,
+      score: score,
+      misses: misses,
+      ratingLabel: lastRating,
+      accuracyPct: acc,
+      lastHitAgeMs: lastHitTime > -1e8 ? Math.max(0, timeMs - lastHitTime) : 1e9
+    };
+  }
+
+  function parseEventLanes(raw) {
+    var token = String(raw || "").trim().toLowerCase();
+    if (!token || token === "all") return [0, 1, 2, 3, 4, 5, 6, 7];
+    if (token === "opp" || token === "opponent") return [0, 1, 2, 3];
+    if (token === "bf" || token === "player") return [4, 5, 6, 7];
+    var parts = token.split(/[,\s]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var n = parseInt(parts[i], 10);
+      if (!isNaN(n) && n >= 0 && n <= 7 && out.indexOf(n) < 0) out.push(n);
+    }
+    return out.length ? out : [0, 1, 2, 3, 4, 5, 6, 7];
   }
 
   function evaluateSongEvents(chart, timeMs) {
@@ -154,13 +285,34 @@
     var shakeY = 0;
     var flashAlpha = 0;
     var bannerText = null;
+    var hiddenNoteLanes = {};
+    var laneNoteAlpha = {};
     var evList = chart.events || [];
 
     for (var i = 0; i < evList.length; i++) {
       var ev = evList[i];
       var dt = timeMs - ev.timeMs;
-      if (dt < 0 || dt > 1200) continue;
+      if (dt < 0) continue;
       var key = String(ev.eventName || "").toLowerCase();
+
+      if (key === "set note visibility" || key === "notes visible") {
+        var visLanes = parseEventLanes(ev.value1);
+        var isVisible = String(ev.value2 || "").toLowerCase() === "true" || String(ev.value2 || "") === "1" || String(ev.value2 || "").toLowerCase() === "show";
+        for (var vi = 0; vi < visLanes.length; vi++) {
+          if (isVisible) delete hiddenNoteLanes[visLanes[vi]];
+          else hiddenNoteLanes[visLanes[vi]] = true;
+        }
+      } else if (key === "set note opacity" || key === "note alpha") {
+        var opLanes = parseEventLanes(ev.value1);
+        var aVal = parseFloat(ev.value2);
+        if (isNaN(aVal)) aVal = 1.0;
+        aVal = Math.max(0, Math.min(1, aVal));
+        for (var oi = 0; oi < opLanes.length; oi++) {
+          laneNoteAlpha[opLanes[oi]] = aVal;
+        }
+      }
+
+      if (dt > 1200) continue;
       if (key.indexOf("zoom") >= 0 && dt <= 360) {
         var mag = Math.max(0.01, Math.min(0.25, parseFloat(ev.value1) || 0.04));
         zoomAdd += mag * (1 - dt / 360) * 2.2;
@@ -184,7 +336,9 @@
       shakeX: shakeX,
       shakeY: shakeY,
       flashAlpha: Math.max(0, Math.min(0.85, flashAlpha)),
-      bannerText: bannerText
+      bannerText: bannerText,
+      hiddenNoteLanes: hiddenNoteLanes,
+      laneNoteAlpha: laneNoteAlpha
     };
   }
 
@@ -224,7 +378,10 @@
     var showHealthBar = opts.showHealthBar !== false;
     var showSplashes = opts.showSplashes !== false;
     var noteskin = opts.noteskin;
+    var customSplash = opts.customSplash;
+    var customHud = opts.customHud || {};
     var skinReady = Boolean(noteskin && noteskin.enabled && noteskin.image && noteskin.atlas);
+    var splashSheetReady = Boolean(customSplash && customSplash.enabled && customSplash.image && customSplash.detectedDirs > 0);
 
     var unitScale = Math.max(0.45, Math.min(width / 1280, height / 720));
     var noteRadius = 46 * unitScale;
@@ -232,11 +389,15 @@
     var laneSpacing = 112 * unitScale;
     var strumY = downscroll ? height - 135 * unitScale : 120 * unitScale;
     var scrollSign = downscroll ? -1 : 1;
-    var pxPerMs = 0.45 * Math.max(0.5, chart.speed || 2.4) * unitScale;
+
+    var timeline = createScrollTimeline(chart);
+    var pxPerUnitSpeedMs = 0.45 * unitScale;
+    var curIntegral = timeline.cumulativeSpeedTime(timeMs);
 
     var currentStep = chart.timeToStep(timeMs);
     var allNotes = chart.allNotesSorted();
     var songEffects = evaluateSongEvents(chart, timeMs);
+    var hudStats = evaluateHudStats(allNotes, timeMs);
 
     ctx.save();
     ctx.translate(width / 2 + songEffects.shakeX * unitScale, height / 2 + songEffects.shakeY * unitScale);
@@ -250,6 +411,7 @@
 
       var geom = laneGeometry(lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
       var transform = FC.evaluateLaneTransform(lane, timeMs, currentStep, events);
+      if (transform.strumsVisible === false) continue;
       var effectiveAlpha = Math.max(0, Math.min(1, transform.alpha * geom.alphaMult));
       if (effectiveAlpha <= 0.01) continue;
 
@@ -298,19 +460,24 @@
       }
     }
 
-    // 2. Sustain holds + tap notes
-    var maxLookAheadMs = height / pxPerMs + 600;
+    // 2. Sustain holds + tap notes (smooth integral scroll offsets)
+    var lookAheadMs = (height / Math.max(0.25, pxPerUnitSpeedMs * 0.5)) + 900;
     for (var i = 0; i < allNotes.length; i++) {
       var note = allNotes[i];
       if (note.lane < 4 && !showOpponent) continue;
       if (note.lane >= 4 && !showPlayer) continue;
+      if (songEffects.hiddenNoteLanes[note.lane]) continue;
 
       var noteEndMs = note.strumTimeMs + (note.sustainLengthMs || 0);
-      if (noteEndMs < timeMs - 260 || note.strumTimeMs > timeMs + maxLookAheadMs) continue;
+      if (noteEndMs < timeMs - 260 || note.strumTimeMs > timeMs + lookAheadMs) continue;
 
       var nGeom = laneGeometry(note.lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
       var tr = FC.evaluateLaneTransform(note.lane, timeMs, currentStep, events);
-      var effAlpha = Math.max(0, Math.min(1, tr.alpha * nGeom.alphaMult));
+      if (tr.notesVisible === false) continue;
+
+      var evNoteAlpha = songEffects.laneNoteAlpha[note.lane] != null ? songEffects.laneNoteAlpha[note.lane] : 1;
+      var baseNoteAlpha = tr.noteAlpha != null ? tr.noteAlpha : 1;
+      var effAlpha = Math.max(0, Math.min(1, tr.alpha * baseNoteAlpha * evNoteAlpha * nGeom.alphaMult));
       if (effAlpha <= 0.01) continue;
 
       var dir = DIR_NAMES[note.lane % 4];
@@ -319,13 +486,13 @@
       var edgeColor = isHurt ? "#FF1E38" : "#000000";
 
       var headTime = Math.max(note.strumTimeMs, timeMs);
-      var dyHead = (headTime - timeMs) * pxPerMs * scrollSign;
+      var dyHead = (timeline.cumulativeSpeedTime(headTime) - curIntegral) * pxPerUnitSpeedMs * scrollSign;
       var noteX = nGeom.x + tr.offsetX * unitScale;
       var noteY = strumY + tr.offsetY * unitScale + dyHead;
       var dirSprites = skinReady ? noteskin.atlas.byDirection[dir] : null;
 
       if (note.sustainLengthMs > 10 && noteEndMs > timeMs) {
-        var tailDy = (noteEndMs - timeMs) * pxPerMs * scrollSign;
+        var tailDy = (timeline.cumulativeSpeedTime(noteEndMs) - curIntegral) * pxPerUnitSpeedMs * scrollSign;
         var tailY = strumY + tr.offsetY * unitScale + tailDy;
         var topY = Math.min(noteY, tailY);
         var bottomY = Math.max(noteY, tailY);
@@ -383,7 +550,7 @@
       }
 
       if (note.strumTimeMs >= timeMs - 15) {
-        var rawNoteDy = (note.strumTimeMs - timeMs) * pxPerMs * scrollSign;
+        var rawNoteDy = (timeline.cumulativeSpeedTime(note.strumTimeMs) - curIntegral) * pxPerUnitSpeedMs * scrollSign;
         var headY = strumY + tr.offsetY * unitScale + rawNoteDy;
         var noteSub = skinReady && dirSprites ? FC.frameAt(dirSprites.noteArrow, timeMs) : null;
 
@@ -416,7 +583,7 @@
       }
     }
 
-    // 3. Note Splashes & Hold Sparks
+    // 3. Note Splashes & Custom Splash Spritesheet
     if (showSplashes) {
       for (var sl = 0; sl <= 7; sl++) {
         if (sl < 4 && !showOpponent) continue;
@@ -427,98 +594,172 @@
 
         var sGeom = laneGeometry(sl, width, laneSpacing, middlescroll, showOpponent, showPlayer);
         var sTr = FC.evaluateLaneTransform(sl, timeMs, currentStep, events);
+        if (sTr.strumsVisible === false) continue;
         var sAlpha = Math.max(0, Math.min(1, sTr.alpha * sGeom.alphaMult));
         if (sAlpha <= 0.01) continue;
 
         var scx = sGeom.x + sTr.offsetX * unitScale;
         var scy = strumY + sTr.offsetY * unitScale;
-        var sColor = splash.isHurt ? "#FF1E38" : DIR_COLORS[DIR_NAMES[sl % 4]];
+        var sDirName = DIR_NAMES[sl % 4];
         var p = splash.progress;
-        var fade = Math.max(0, 1 - p) * sAlpha;
+        var customSub = splashSheetReady && FC.splashFrameAt ? FC.splashFrameAt(customSplash, sDirName, p) : null;
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(scx, scy, (36 + p * 54) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
-        ctx.strokeStyle = sColor;
-        ctx.globalAlpha = fade * 0.85;
-        ctx.lineWidth = 8 * (1 - p * 0.7) * unitScale;
-        ctx.stroke();
+        if (splashSheetReady && customSub) {
+          drawSparrowSprite(ctx, customSplash.image, customSub, scx, scy, spriteTargetPx * 2.1 * sGeom.scaleMult, sTr.angleDeg, sTr.scaleX, sTr.scaleY, Math.max(0, 1 - p * 0.25) * sAlpha, splash.isHurt);
+        } else {
+          var sColor = splash.isHurt ? "#FF1E38" : DIR_COLORS[sDirName];
+          var fade = Math.max(0, 1 - p) * sAlpha;
 
-        ctx.beginPath();
-        ctx.arc(scx, scy, (28 + p * 18) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
-        ctx.fillStyle = "#FFFFFF";
-        ctx.globalAlpha = fade * 0.55;
-        ctx.fill();
-
-        var sparkCount = 6;
-        var dist = (24 + p * 68) * unitScale * sGeom.scaleMult;
-        var sparkR = 8.5 * (1 - p * 0.55) * unitScale * sGeom.scaleMult;
-        for (var k = 0; k < sparkCount; k++) {
-          var ang = k * ((Math.PI * 2) / sparkCount) + sl * 0.4 + (splash.isHolding ? p * 1.2 : 0);
+          ctx.save();
           ctx.beginPath();
-          ctx.arc(scx + Math.cos(ang) * dist, scy + Math.sin(ang) * dist, sparkR, 0, Math.PI * 2);
-          ctx.fillStyle = k % 2 === 0 ? sColor : "#FFFFFF";
-          ctx.globalAlpha = fade;
+          ctx.arc(scx, scy, (36 + p * 54) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
+          ctx.strokeStyle = sColor;
+          ctx.globalAlpha = fade * 0.85;
+          ctx.lineWidth = 8 * (1 - p * 0.7) * unitScale;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(scx, scy, (28 + p * 18) * unitScale * sGeom.scaleMult, 0, Math.PI * 2);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.globalAlpha = fade * 0.55;
           ctx.fill();
+
+          var sparkCount = 6;
+          var dist = (24 + p * 68) * unitScale * sGeom.scaleMult;
+          var sparkR = 8.5 * (1 - p * 0.55) * unitScale * sGeom.scaleMult;
+          for (var k = 0; k < sparkCount; k++) {
+            var ang = k * ((Math.PI * 2) / sparkCount) + sl * 0.4 + (splash.isHolding ? p * 1.2 : 0);
+            ctx.beginPath();
+            ctx.arc(scx + Math.cos(ang) * dist, scy + Math.sin(ang) * dist, sparkR, 0, Math.PI * 2);
+            ctx.fillStyle = k % 2 === 0 ? sColor : "#FFFFFF";
+            ctx.globalAlpha = fade;
+            ctx.fill();
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
     ctx.restore();
 
-    // 4. Optional 2021 FNF Health Bar & Icons
+    // 4. Optional 2021 FNF Health Bar, Custom Icons & HUD
     if (showHealthBar) {
-      var stats = evaluateHealthAndCombo(allNotes, timeMs);
       var barW = Math.min(560 * unitScale, width * 0.6);
       var barH = 18 * unitScale;
       var centerX = width / 2;
-      var barY = downscroll ? 48 * unitScale : height - 54 * unitScale;
+      var barY = downscroll ? 56 * unitScale : height - 56 * unitScale;
       var barLeft = centerX - barW / 2;
-      var oppRatio = Math.max(0.03, Math.min(0.97, 1 - stats.hp / 2));
+      var oppRatio = Math.max(0.03, Math.min(0.97, 1 - hudStats.hp / 2));
       var oppW = barW * oppRatio;
       var splitX = barLeft + oppW;
+      var oppColor = customHud.oppBarColor || "#AF66CE";
+      var bfColor = customHud.bfBarColor || "#31B0D1";
+
+      // Song Time Bar
+      if (customHud.showTimeBar !== false) {
+        var totalDur = Math.max(1000, chart.totalDurationMs());
+        var frac = Math.max(0, Math.min(1, timeMs / totalDur));
+        var tbW = Math.min(340 * unitScale, width * 0.42);
+        var tbH = 11 * unitScale;
+        var tbX = centerX - tbW / 2;
+        var tbY = downscroll ? height - 30 * unitScale : 16 * unitScale;
+
+        ctx.save();
+        drawRoundedRect(ctx, tbX - 3 * unitScale, tbY - 3 * unitScale, tbW + 6 * unitScale, tbH + 6 * unitScale, 4 * unitScale);
+        ctx.fillStyle = "#000000";
+        ctx.fill();
+        ctx.fillStyle = "#222434";
+        ctx.fillRect(tbX, tbY, tbW, tbH);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(tbX, tbY, tbW * frac, tbH);
+        ctx.font = "bold " + Math.round(12 * unitScale) + "px monospace";
+        ctx.textAlign = "center";
+        var remSec = Math.max(0, Math.floor((totalDur - timeMs) / 1000));
+        var mStr = String(Math.floor(remSec / 60));
+        var sStr = String(remSec % 60).padStart(2, "0");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillText(chart.songName + " (" + mStr + ":" + sStr + ")", centerX, tbY + (downscroll ? -8 * unitScale : tbH + 14 * unitScale));
+        ctx.restore();
+      }
 
       ctx.save();
       drawRoundedRect(ctx, barLeft - 4 * unitScale, barY - 4 * unitScale, barW + 8 * unitScale, barH + 8 * unitScale, 6 * unitScale);
       ctx.fillStyle = "#000000";
       ctx.fill();
 
-      ctx.fillStyle = "#AF66CE";
+      ctx.fillStyle = oppColor;
       ctx.fillRect(barLeft, barY, oppW, barH);
-      ctx.fillStyle = "#31B0D1";
+      ctx.fillStyle = bfColor;
       ctx.fillRect(splitX, barY, barW - oppW, barH);
 
       var beatMs = 60000 / Math.max(1, chart.effectiveBpmAt(timeMs));
       var beatFrac = (timeMs % beatMs) / beatMs;
       var pulse = 1 + 0.16 * Math.max(0, 1 - beatFrac);
-      var iconR = 22 * unitScale * pulse;
       var iconY = barY + barH / 2;
+      var oppLosing = hudStats.hp >= 1.6;
+      var bfLosing = hudStats.hp <= 0.4;
 
-      ctx.beginPath();
-      ctx.arc(splitX - 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
-      ctx.fillStyle = "#AF66CE";
-      ctx.fill();
-      ctx.lineWidth = 3 * unitScale;
-      ctx.strokeStyle = "#000000";
-      ctx.stroke();
+      if (customHud.oppIcon) {
+        drawHealthIcon(ctx, customHud.oppIcon, splitX - 30 * unitScale, iconY, 64 * unitScale * pulse, oppLosing, false);
+      } else {
+        var iconR = 22 * unitScale * pulse;
+        ctx.beginPath();
+        ctx.arc(splitX - 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
+        ctx.fillStyle = oppColor;
+        ctx.fill();
+        ctx.lineWidth = 3 * unitScale;
+        ctx.strokeStyle = "#000000";
+        ctx.stroke();
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(chart.player2 || "DAD").slice(0, 3).toUpperCase(), splitX - 24 * unitScale, iconY + 5 * unitScale);
+      }
 
-      ctx.beginPath();
-      ctx.arc(splitX + 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
-      ctx.fillStyle = "#31B0D1";
-      ctx.fill();
-      ctx.stroke();
+      if (customHud.bfIcon) {
+        drawHealthIcon(ctx, customHud.bfIcon, splitX + 30 * unitScale, iconY, 64 * unitScale * pulse, bfLosing, false);
+      } else {
+        var bfR = 22 * unitScale * pulse;
+        ctx.beginPath();
+        ctx.arc(splitX + 24 * unitScale, iconY, bfR, 0, Math.PI * 2);
+        ctx.fillStyle = bfColor;
+        ctx.fill();
+        ctx.lineWidth = 3 * unitScale;
+        ctx.strokeStyle = "#000000";
+        ctx.stroke();
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(chart.player1 || "BF").slice(0, 3).toUpperCase(), splitX + 24 * unitScale, iconY + 5 * unitScale);
+      }
 
-      ctx.fillStyle = "#000000";
-      ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
-      ctx.textAlign = "center";
-      ctx.fillText(String(chart.player2 || "DAD").slice(0, 3).toUpperCase(), splitX - 24 * unitScale, iconY + 5 * unitScale);
-      ctx.fillText(String(chart.player1 || "BF").slice(0, 3).toUpperCase(), splitX + 24 * unitScale, iconY + 5 * unitScale);
-
-      ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold " + Math.round(14 * unitScale) + "px monospace";
-      ctx.fillText("HP: " + Math.round(stats.hp * 50) + "%   |   COMBO: " + stats.combo, centerX, barY + barH + 22 * unitScale);
+      if (customHud.showScoreText !== false) {
+        var hudLine = "Score: " + hudStats.score + " | Misses: " + hudStats.misses + " | Rating: " + hudStats.ratingLabel + " (" + hudStats.accuracyPct.toFixed(1) + "%) | Combo: " + hudStats.combo;
+        if (customHud.customHudTitle) hudLine += " | " + customHud.customHudTitle;
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold " + Math.round(14 * unitScale) + "px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(hudLine, centerX + 1.5, barY + barH + 25.5 * unitScale);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillText(hudLine, centerX, barY + barH + 24 * unitScale);
+      }
       ctx.restore();
+
+      // Hit Rating & Combo Popup
+      if (customHud.showRatingPopup !== false && hudStats.combo > 0 && hudStats.lastHitAgeMs <= 420) {
+        var popFade = Math.max(0, 1 - hudStats.lastHitAgeMs / 420);
+        var popY = height * 0.44 - (hudStats.lastHitAgeMs * 0.04) * unitScale;
+        var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : "#00E5FF";
+        ctx.save();
+        ctx.globalAlpha = popFade;
+        ctx.textAlign = "center";
+        ctx.font = "bold " + Math.round(28 * unitScale) + "px monospace";
+        ctx.fillStyle = "#000000";
+        ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56 + 2, popY + 2);
+        ctx.fillStyle = popColor;
+        ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56, popY);
+        ctx.restore();
+      }
     }
 
     // 5. Event Camera Flash & Banner
@@ -533,7 +774,7 @@
       ctx.fillStyle = "#FFE600";
       ctx.font = "bold " + Math.round(20 * unitScale) + "px monospace";
       ctx.textAlign = "center";
-      ctx.fillText(songEffects.bannerText, width / 2, downscroll ? height - 28 * unitScale : 36 * unitScale);
+      ctx.fillText(songEffects.bannerText, width / 2, downscroll ? height - 42 * unitScale : 48 * unitScale);
       ctx.restore();
     }
 
@@ -554,6 +795,23 @@
     });
   }
 
+  function renderSplashPreview(canvas, customSplash) {
+    var ctx = canvas.getContext("2d", { alpha: true });
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!customSplash || !customSplash.image || !customSplash.byDirection) return;
+    var stepX = canvas.width / 4;
+    DIR_NAMES.forEach(function (dir, i) {
+      var sub = FC.splashFrameAt ? FC.splashFrameAt(customSplash, dir, 0.35) : null;
+      if (sub) {
+        drawSparrowSprite(ctx, customSplash.image, sub, stepX * i + stepX / 2, canvas.height / 2, 82, 0, 1, 1, 1, false);
+      }
+    });
+  }
+
+  FC.createScrollTimeline = createScrollTimeline;
+  FC.evaluateHudStats = evaluateHudStats;
+  FC.evaluateSongEvents = evaluateSongEvents;
   FC.renderStageFrame = renderStageFrame;
   FC.renderNoteskinPreview = renderNoteskinPreview;
+  FC.renderSplashPreview = renderSplashPreview;
 })(window.FunkinChart = window.FunkinChart || {});

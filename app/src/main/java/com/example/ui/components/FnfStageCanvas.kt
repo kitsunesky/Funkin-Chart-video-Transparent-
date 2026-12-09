@@ -32,22 +32,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.modchart.ModchartEngine
+import com.example.model.CustomHudConfig
 import com.example.model.CustomNoteskin
+import com.example.model.CustomSplash
 import com.example.model.FnfChart
 import com.example.model.FnfDirection
-import com.example.model.FnfNote
 import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
 import com.example.model.SparrowSubTexture
 import com.example.render.FnfNotePalette
+import com.example.render.ScrollTimeline
 import com.example.render.StageEvaluator
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
 import com.example.ui.theme.FnfCheckerSubtleA
 import com.example.ui.theme.FnfCheckerSubtleB
 import com.example.ui.theme.FnfCyan
-import com.example.ui.theme.FnfHealthBf
-import com.example.ui.theme.FnfHealthOpp
 import com.example.ui.theme.FnfHurtDark
 import com.example.ui.theme.FnfMagenta
 import com.example.ui.theme.FnfNoteDown
@@ -59,6 +59,7 @@ import com.example.ui.theme.FnfReceptorStroke
 import com.example.ui.theme.FnfRed
 import com.example.ui.theme.FnfTextMuted
 import com.example.ui.theme.FnfYellow
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -85,6 +86,8 @@ fun FnfStageCanvas(
   showHealthBar: Boolean = true,
   showSplashes: Boolean = true,
   noteskin: CustomNoteskin? = null,
+  customSplash: CustomSplash? = null,
+  customHud: CustomHudConfig = CustomHudConfig(),
   modifier: Modifier = Modifier,
 ) {
   val arrowPath = remember {
@@ -116,8 +119,9 @@ fun FnfStageCanvas(
     )
   }
   val allNotes = remember(chart) { chart.allNotesSorted() }
+  val scrollTimeline = remember(chart) { ScrollTimeline.fromChart(chart) }
   val songEffects = StageEvaluator.evaluateSongEvents(chart, currentTimeMs)
-  val hpAndCombo = if (showHealthBar) StageEvaluator.evaluateHealthAndCombo(allNotes, currentTimeMs) else null
+  val hudStats = if (showHealthBar) StageEvaluator.evaluateHudStats(allNotes, currentTimeMs) else null
 
   Box(
     modifier = modifier
@@ -151,10 +155,11 @@ fun FnfStageCanvas(
       val laneSpacing = 112f * unitScale
       val strumY = if (downscroll) h - 102f * unitScale else 92f * unitScale
       val scrollSign = if (downscroll) -1f else 1f
-      val pxPerMs = 0.45f * chart.speed.coerceAtLeast(0.5f) * unitScale
+      val minPxPerMs = (0.45f * scrollTimeline.speedAt(currentTimeMs).toFloat().coerceAtLeast(0.35f) * unitScale).coerceAtLeast(0.15f)
 
       val currentStep = chart.timeToStep(currentTimeMs)
       val skinImg = if (noteskin?.isReady == true) noteskin.imageBitmap else null
+      val splashImg = if (customSplash?.isReady == true) customSplash.imageBitmap else null
 
       withTransform({
         translate(w / 2f + songEffects.shakeX * unitScale, h / 2f + songEffects.shakeY * unitScale)
@@ -177,7 +182,7 @@ fun FnfStageCanvas(
 
           val transform = ModchartEngine.evaluateLaneTransform(lane, currentTimeMs, currentStep, events)
           val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
-          if (effectiveAlpha <= 0.01f) continue
+          if (!transform.strumsVisible || effectiveAlpha <= 0.01f) continue
 
           val dir = FnfDirection.fromLane(lane)
           val baseX = laneX + transform.offsetX * unitScale
@@ -246,8 +251,8 @@ fun FnfStageCanvas(
           }
         }
 
-        // 2. Notes & Hold Sustains
-        val maxLookAheadMs = (h / pxPerMs) + 600.0
+        // 2. Notes & Hold Sustains (Smooth ScrollTimeline integral)
+        val maxLookAheadMs = (h / minPxPerMs) + 1600.0
         for (note in allNotes) {
           if (note.lane < 4 && !showOpponent) continue
           if (note.lane >= 4 && !showPlayer) continue
@@ -256,6 +261,7 @@ fun FnfStageCanvas(
           if (noteEndMs < currentTimeMs - 260.0 || note.strumTimeMs > currentTimeMs + maxLookAheadMs) {
             continue
           }
+          if (!songEffects.notesVisible[note.lane]) continue
 
           val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
             lane = note.lane,
@@ -268,8 +274,8 @@ fun FnfStageCanvas(
 
           val transform =
             ModchartEngine.evaluateLaneTransform(note.lane, currentTimeMs, currentStep, events)
-          val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
-          if (effectiveAlpha <= 0.01f) continue
+          val effectiveAlpha = (transform.noteAlpha * songEffects.noteAlphaMult[note.lane] * laneAlphaMult).coerceIn(0f, 1f)
+          if (!transform.notesVisible || effectiveAlpha <= 0.01f) continue
 
           val dir = note.direction
           val isHurt = NoteTypeOption.fromRaw(note.noteType) == NoteTypeOption.HURT
@@ -277,14 +283,14 @@ fun FnfStageCanvas(
           val edgeColor = if (isHurt) FnfRed else Color.Black
 
           val headTime = maxOf(note.strumTimeMs, currentTimeMs)
-          val dyHead = (headTime - currentTimeMs).toFloat() * pxPerMs * scrollSign
+          val dyHead = scrollTimeline.offsetPx(headTime, currentTimeMs, unitScale) * scrollSign
           val noteX = laneX + transform.offsetX * unitScale
           val noteY = strumY + transform.offsetY * unitScale + dyHead
 
           val dirSet = noteskin?.spriteSetFor(dir)
 
           if (note.sustainLengthMs > 10.0 && noteEndMs > currentTimeMs) {
-            val tailDy = (noteEndMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
+            val tailDy = scrollTimeline.offsetPx(noteEndMs, currentTimeMs, unitScale) * scrollSign
             val tailY = strumY + transform.offsetY * unitScale + tailDy
             val topY = minOf(noteY, tailY)
             val bottomY = maxOf(noteY, tailY)
@@ -359,7 +365,7 @@ fun FnfStageCanvas(
           }
 
           if (note.strumTimeMs >= currentTimeMs - 15.0) {
-            val rawNoteDy = (note.strumTimeMs - currentTimeMs).toFloat() * pxPerMs * scrollSign
+            val rawNoteDy = scrollTimeline.offsetPx(note.strumTimeMs, currentTimeMs, unitScale) * scrollSign
             val headY = strumY + transform.offsetY * unitScale + rawNoteDy
             val noteSub = if (skinImg != null && dirSet != null) {
               noteskin.frameAt(dirSet.noteArrow, currentTimeMs)
@@ -399,7 +405,7 @@ fun FnfStageCanvas(
           }
         }
 
-        // 3. Note Splashes & Hold Sparks
+        // 3. Custom or Vector Note Splashes & Hold Sparks
         if (showSplashes) {
           for (lane in 0..7) {
             if (lane < 4 && !showOpponent) continue
@@ -418,54 +424,98 @@ fun FnfStageCanvas(
             )
             val transform = ModchartEngine.evaluateLaneTransform(lane, currentTimeMs, currentStep, events)
             val effectiveAlpha = (transform.alpha * laneAlphaMult).coerceIn(0f, 1f)
-            if (effectiveAlpha <= 0.01f) continue
+            if (!transform.strumsVisible || effectiveAlpha <= 0.01f) continue
 
+            val dir = FnfDirection.fromLane(lane)
             val cx = laneX + transform.offsetX * unitScale
             val cy = strumY + transform.offsetY * unitScale
-            val dirColor = if (splash.isHurt) FnfRed else directionComposeColor(FnfDirection.fromLane(lane))
             val p = splash.progress
             val fade = (1f - p).coerceIn(0f, 1f) * effectiveAlpha
 
-            drawCircle(
-              color = dirColor.copy(alpha = fade * 0.85f),
-              radius = (34f + p * 52f) * unitScale * laneScaleMult,
-              center = Offset(cx, cy),
-              style = Stroke(width = (7f * (1f - p * 0.7f)) * unitScale),
-            )
-            drawCircle(
-              color = Color.White.copy(alpha = fade * 0.55f),
-              radius = (26f + p * 18f) * unitScale * laneScaleMult,
-              center = Offset(cx, cy),
-            )
+            val splashSub = if (splashImg != null && customSplash != null) {
+              customSplash.splashFrameAt(dir, p)
+            } else {
+              null
+            }
 
-            val sparkCount = 6
-            val dist = (22f + p * 64f) * unitScale * laneScaleMult
-            val sparkR = (8f * (1f - p * 0.55f)) * unitScale * laneScaleMult
-            for (k in 0 until sparkCount) {
-              val ang = (k * (2.0 * PI / sparkCount)) + (lane * 0.4) + (if (splash.isHolding) p * 1.2 else 0.0)
-              val sx = cx + cos(ang).toFloat() * dist
-              val sy = cy + sin(ang).toFloat() * dist
-              drawCircle(
-                color = (if (k % 2 == 0) dirColor else Color.White).copy(alpha = fade),
-                radius = sparkR,
-                center = Offset(sx, sy),
+            if (splashImg != null && splashSub != null) {
+              drawSparrowSpriteCompose(
+                sheet = splashImg,
+                sub = splashSub,
+                cx = cx,
+                cy = cy,
+                targetSize = spriteTargetPx * 2.15f * laneScaleMult,
+                angleDeg = transform.angleDeg,
+                scaleX = transform.scaleX,
+                scaleY = transform.scaleY,
+                alpha = fade.coerceAtLeast(0.15f),
+                colorFilter = if (splash.isHurt) hurtFilter else null,
               )
+            } else {
+              val dirColor = if (splash.isHurt) FnfRed else directionComposeColor(dir)
+              drawCircle(
+                color = dirColor.copy(alpha = fade * 0.85f),
+                radius = (34f + p * 52f) * unitScale * laneScaleMult,
+                center = Offset(cx, cy),
+                style = Stroke(width = (7f * (1f - p * 0.7f)) * unitScale),
+              )
+              drawCircle(
+                color = Color.White.copy(alpha = fade * 0.55f),
+                radius = (26f + p * 18f) * unitScale * laneScaleMult,
+                center = Offset(cx, cy),
+              )
+
+              val sparkCount = 6
+              val dist = (22f + p * 64f) * unitScale * laneScaleMult
+              val sparkR = (8f * (1f - p * 0.55f)) * unitScale * laneScaleMult
+              for (k in 0 until sparkCount) {
+                val ang = (k * (2.0 * PI / sparkCount)) + (lane * 0.4) + (if (splash.isHolding) p * 1.2 else 0.0)
+                val sx = cx + cos(ang).toFloat() * dist
+                val sy = cy + sin(ang).toFloat() * dist
+                drawCircle(
+                  color = (if (k % 2 == 0) dirColor else Color.White).copy(alpha = fade),
+                  radius = sparkR,
+                  center = Offset(sx, sy),
+                )
+              }
             }
           }
         }
       }
 
-      // 4. Optional 2021 FNF Health Bar & Icons
-      if (showHealthBar && hpAndCombo != null) {
-        val (hp, _) = hpAndCombo
+      // 4. Optional Custom 2021 FNF Health Bar, Icons & Time Bar
+      if (showHealthBar && hudStats != null) {
+        val oppColor = Color(customHud.oppBarColorArgb)
+        val bfColor = Color(customHud.bfBarColorArgb)
         val barW = (w * 0.48f).coerceAtMost(560f * unitScale).coerceAtLeast(180f)
         val barH = 14f * unitScale
         val centerX = w / 2f
-        val barY = if (downscroll) 38f * unitScale else h - 38f * unitScale
+        val barY = if (downscroll) 38f * unitScale else h - 42f * unitScale
         val left = centerX - barW / 2f
-        val oppRatio = (1f - hp / 2f).coerceIn(0.03f, 0.97f)
+        val oppRatio = (1f - hudStats.hp / 2f).coerceIn(0.03f, 0.97f)
         val oppW = barW * oppRatio
         val splitX = left + oppW
+
+        if (customHud.showTimeBar) {
+          val totalMs = chart.totalDurationMs()
+          val frac = (currentTimeMs / totalMs).toFloat().coerceIn(0f, 1f)
+          val tbW = (w * 0.28f).coerceAtMost(300f * unitScale).coerceAtLeast(120f)
+          val tbH = 10f * unitScale
+          val tbLeft = centerX - tbW / 2f
+          val tbY = if (downscroll) h - 22f * unitScale else 26f * unitScale
+          drawRoundRect(
+            color = Color.Black.copy(alpha = 0.8f),
+            topLeft = Offset(tbLeft - 2f * unitScale, tbY - 2f * unitScale),
+            size = Size(tbW + 4f * unitScale, tbH + 4f * unitScale),
+            cornerRadius = CornerRadius(6f * unitScale, 6f * unitScale),
+          )
+          drawRoundRect(
+            color = bfColor,
+            topLeft = Offset(tbLeft, tbY),
+            size = Size((tbW * frac).coerceAtLeast(2f), tbH),
+            cornerRadius = CornerRadius(4f * unitScale, 4f * unitScale),
+          )
+        }
 
         drawRoundRect(
           color = Color.Black,
@@ -473,19 +523,32 @@ fun FnfStageCanvas(
           size = Size(barW + 6f * unitScale, barH + 6f * unitScale),
           cornerRadius = CornerRadius(4f * unitScale, 4f * unitScale),
         )
-        drawRect(color = FnfHealthOpp, topLeft = Offset(left, barY), size = Size(oppW, barH))
-        drawRect(color = FnfHealthBf, topLeft = Offset(splitX, barY), size = Size(barW - oppW, barH))
+        drawRect(color = oppColor, topLeft = Offset(left, barY), size = Size(oppW, barH))
+        drawRect(color = bfColor, topLeft = Offset(splitX, barY), size = Size(barW - oppW, barH))
 
         val beatMs = FnfChart.beatCrochetMs(chart.effectiveBpmAt(currentTimeMs))
         val beatFrac = ((currentTimeMs % beatMs) / beatMs).toFloat()
         val pulse = 1f + 0.16f * (1f - beatFrac).coerceIn(0f, 1f)
-        val iconR = 16f * unitScale * pulse
         val iconY = barY + barH / 2f
+        val iconTarget = 44f * unitScale * pulse
 
-        drawCircle(color = FnfHealthOpp, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY))
-        drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
-        drawCircle(color = FnfHealthBf, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY))
-        drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        val oppImg = customHud.oppIconImageBitmap
+        if (oppImg != null) {
+          drawHealthIconCompose(oppImg, splitX - 20f * unitScale, iconY, iconTarget, isLosing = hudStats.hp > 1.6f)
+        } else {
+          val iconR = 16f * unitScale * pulse
+          drawCircle(color = oppColor, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY))
+          drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        }
+
+        val bfImg = customHud.bfIconImageBitmap
+        if (bfImg != null) {
+          drawHealthIconCompose(bfImg, splitX + 20f * unitScale, iconY, iconTarget, isLosing = hudStats.hp < 0.4f)
+        } else {
+          val iconR = 16f * unitScale * pulse
+          drawCircle(color = bfColor, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY))
+          drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        }
       }
 
       // 5. Event Camera Flash
@@ -503,7 +566,7 @@ fun FnfStageCanvas(
       modifier = Modifier
         .fillMaxWidth()
         .align(Alignment.TopCenter)
-        .padding(horizontal = 10.dp, vertical = 6.dp),
+        .padding(horizontal = 10.dp, vertical = 4.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -524,8 +587,11 @@ fun FnfStageCanvas(
           } else {
             append(if (showTransparencyGrid) "ALPHA" else "SOLID")
             if (middlescroll) append(" | MID")
-            if (hpAndCombo != null) append(" | COMBO ${hpAndCombo.second}")
+            if (hudStats != null && customHud.showScoreText) {
+              append(String.format(Locale.US, " | %d | %s", hudStats.score, hudStats.ratingLabel))
+            }
             if (noteskin?.isReady == true) append(" | SKIN")
+            if (customSplash?.isReady == true) append(" | SPLASH")
           }
         },
         style = MaterialTheme.typography.labelSmall,
@@ -542,6 +608,28 @@ fun FnfStageCanvas(
       }
     }
   }
+}
+
+private fun DrawScope.drawHealthIconCompose(
+  img: ImageBitmap,
+  cx: Float,
+  cy: Float,
+  targetSize: Float,
+  isLosing: Boolean,
+) {
+  val isTwoFrame = img.width >= img.height * 1.75
+  val frameW = if (isTwoFrame) img.width / 2 else img.width
+  val srcX = if (isTwoFrame && isLosing) frameW else 0
+  val aspect = frameW.toFloat() / img.height.coerceAtLeast(1).toFloat()
+  val drawH = targetSize.roundToInt().coerceAtLeast(1)
+  val drawW = (targetSize * aspect).roundToInt().coerceAtLeast(1)
+  drawImage(
+    image = img,
+    srcOffset = IntOffset(srcX.coerceIn(0, img.width - 1), 0),
+    srcSize = IntSize(frameW.coerceIn(1, img.width), img.height.coerceIn(1, img.height)),
+    dstOffset = IntOffset((cx - drawW / 2f).roundToInt(), (cy - drawH / 2f).roundToInt()),
+    dstSize = IntSize(drawW, drawH),
+  )
 }
 
 private fun DrawScope.drawSparrowSpriteCompose(

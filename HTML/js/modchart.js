@@ -66,20 +66,112 @@
     }
   }
 
-  function evaluateLaneTransform(lane, timeMs, currentStep, events) {
-    var totalX = 0;
-    var totalY = 0;
-    var totalAngle = 0;
-    var totalScaleX = 1;
-    var totalScaleY = 1;
-    var totalAlpha = 1;
+  function eventMatchesLane(ev, lane) {
+    if (Array.isArray(ev.targetLanes) && ev.targetLanes.length > 0) {
+      return ev.targetLanes.indexOf(lane) >= 0;
+    }
+    return targetMatchesLane(ev.target || "ALL", lane);
+  }
 
+  function effectiveLanesForEvent(ev) {
+    if (Array.isArray(ev.targetLanes) && ev.targetLanes.length > 0) {
+      return ev.targetLanes.slice().sort(function (a, b) { return a - b; });
+    }
+    var out = [];
+    for (var l = 0; l <= 7; l++) {
+      if (targetMatchesLane(ev.target || "ALL", l)) out.push(l);
+    }
+    return out;
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function evaluateLaneTransform(lane, timeMs, currentStep, events) {
     var secTime = timeMs / 1000.0;
     var lanePhase = (lane % 4) * 0.85 + (lane >= 4 ? 1.5 : 0);
 
+    var laneEvents = [];
     for (var i = 0; i < events.length; i++) {
-      var ev = events[i];
-      if (!targetMatchesLane(ev.target, lane)) continue;
+      if (eventMatchesLane(events[i], lane)) laneEvents.push(events[i]);
+    }
+
+    // 1. Keyframe-chain events (KEYFRAME_EASE & STEP_INSTANT)
+    var kfX = 0;
+    var kfY = 0;
+    var kfAngle = 0;
+    var kfScaleX = 1;
+    var kfScaleY = 1;
+    var kfAlpha = 1;
+    var kfNoteAlpha = 1;
+    var kfNotesVisible = true;
+    var kfStrumsVisible = true;
+
+    var keyframeChain = laneEvents
+      .filter(function (e) { return e.behavior === "KEYFRAME_EASE" || e.behavior === "STEP_INSTANT"; })
+      .sort(function (a, b) { return a.startStep - b.startStep; });
+
+    for (var ki = 0; ki < keyframeChain.length; ki++) {
+      var kf = keyframeChain[ki];
+      if (currentStep < kf.startStep) break;
+
+      var targetX = kf.offsetX || 0;
+      var targetY = kf.offsetY || 0;
+      var targetAngle = kf.angleDeg || 0;
+      var targetScaleX = kf.scaleX != null ? kf.scaleX : 1;
+      var targetScaleY = kf.scaleY != null ? kf.scaleY : 1;
+      var targetAlpha = kf.alpha != null ? kf.alpha : 1;
+      var targetNoteAlpha = kf.noteAlpha != null ? kf.noteAlpha : 1;
+      var targetNotesVis = kf.notesVisible !== false;
+      var targetStrumsVis = kf.strumsVisible !== false;
+
+      if (kf.behavior === "STEP_INSTANT") {
+        kfX = targetX;
+        kfY = targetY;
+        kfAngle = targetAngle;
+        kfScaleX = targetScaleX;
+        kfScaleY = targetScaleY;
+        kfAlpha = targetAlpha;
+        kfNoteAlpha = targetNoteAlpha;
+        kfNotesVisible = targetNotesVis;
+        kfStrumsVisible = targetStrumsVis;
+      } else {
+        var kfSpan = Math.max(0.25, (kf.endStep || (kf.startStep + 4)) - kf.startStep);
+        var rawT = clamp01((currentStep - kf.startStep) / kfSpan);
+        var easedT = applyEasing(kf.easing, rawT);
+        kfX = lerp(kfX, targetX, easedT);
+        kfY = lerp(kfY, targetY, easedT);
+        kfAngle = lerp(kfAngle, targetAngle, easedT);
+        kfScaleX = lerp(kfScaleX, targetScaleX, easedT);
+        kfScaleY = lerp(kfScaleY, targetScaleY, easedT);
+        kfAlpha = lerp(kfAlpha, targetAlpha, easedT);
+        kfNoteAlpha = lerp(kfNoteAlpha, targetNoteAlpha, easedT);
+        if (easedT >= 0.99 || (targetNotesVis && !kfNotesVisible && rawT > 0.05)) kfNotesVisible = targetNotesVis;
+        if (easedT >= 0.99 || (targetStrumsVis && !kfStrumsVisible && rawT > 0.05)) kfStrumsVisible = targetStrumsVis;
+      }
+
+      if ((kf.waveAmpX || 0) > 0 || (kf.waveAmpY || 0) > 0 || (kf.drunkAmp || 0) > 0) {
+        var wPhase = secTime * (kf.waveSpeed || 1.5) * 2 * Math.PI + lanePhase;
+        kfX += Math.sin(wPhase) * (kf.waveAmpX || 0) + Math.sin(secTime * 2.4 + lane * 0.65) * (kf.drunkAmp || 0);
+        kfY += Math.cos(wPhase) * (kf.waveAmpY || 0) + Math.cos(secTime * 3.1 + lane * 0.9) * ((kf.drunkAmp || 0) * 0.6);
+      }
+    }
+
+    // 2. Layered envelope events (ACTIVE_WINDOW / TWEEN_HOLD / PING_PONG)
+    var addX = 0;
+    var addY = 0;
+    var addAngle = 0;
+    var multScaleX = 1;
+    var multScaleY = 1;
+    var multAlpha = 1;
+    var multNoteAlpha = 1;
+    var envNotesVis = true;
+    var envStrumsVis = true;
+
+    for (var li = 0; li < laneEvents.length; li++) {
+      var ev = laneEvents[li];
+      if (ev.behavior === "KEYFRAME_EASE" || ev.behavior === "STEP_INSTANT") continue;
       var span = Math.max(0.25, ev.endStep - ev.startStep);
       var weight = 0;
 
@@ -103,33 +195,51 @@
         }
       }
 
-      if (weight === 0) continue;
+      if (weight <= 0.0001) continue;
 
-      var wavePhase = secTime * ev.waveSpeed * 2 * Math.PI + lanePhase;
-      var waveX = Math.sin(wavePhase) * ev.waveAmpX;
-      var waveY = Math.cos(wavePhase) * ev.waveAmpY;
-      var drunkX = Math.sin(secTime * 2.4 + lane * 0.65) * ev.drunkAmp;
-      var drunkY = Math.cos(secTime * 3.1 + lane * 0.9) * (ev.drunkAmp * 0.6);
+      var wavePhase = secTime * (ev.waveSpeed || 1.5) * 2 * Math.PI + lanePhase;
+      var waveX = Math.sin(wavePhase) * (ev.waveAmpX || 0);
+      var waveY = Math.cos(wavePhase) * (ev.waveAmpY || 0);
+      var drunkX = Math.sin(secTime * 2.4 + lane * 0.65) * (ev.drunkAmp || 0);
+      var drunkY = Math.cos(secTime * 3.1 + lane * 0.9) * ((ev.drunkAmp || 0) * 0.6);
 
-      totalX += (ev.offsetX + waveX + drunkX) * weight;
-      totalY += (ev.offsetY + waveY + drunkY) * weight;
-      totalAngle += ev.angleDeg * weight;
-      totalScaleX *= 1 + (ev.scaleX - 1) * weight;
-      totalScaleY *= 1 + (ev.scaleY - 1) * weight;
-      totalAlpha *= 1 + (ev.alpha - 1) * weight;
+      addX += ((ev.offsetX || 0) + waveX + drunkX) * weight;
+      addY += ((ev.offsetY || 0) + waveY + drunkY) * weight;
+      addAngle += (ev.angleDeg || 0) * weight;
+      multScaleX *= 1 + ((ev.scaleX != null ? ev.scaleX : 1) - 1) * weight;
+      multScaleY *= 1 + ((ev.scaleY != null ? ev.scaleY : 1) - 1) * weight;
+      multAlpha *= 1 + ((ev.alpha != null ? ev.alpha : 1) - 1) * weight;
+      multNoteAlpha *= 1 + ((ev.noteAlpha != null ? ev.noteAlpha : 1) - 1) * weight;
+      if (ev.notesVisible === false && weight > 0.5) envNotesVis = false;
+      if (ev.strumsVisible === false && weight > 0.5) envStrumsVis = false;
     }
 
     return {
-      offsetX: totalX,
-      offsetY: totalY,
-      angleDeg: totalAngle,
-      scaleX: Math.max(0.1, Math.min(3.5, totalScaleX)),
-      scaleY: Math.max(0.1, Math.min(3.5, totalScaleY)),
-      alpha: Math.max(0, Math.min(1, totalAlpha))
+      offsetX: kfX + addX,
+      offsetY: kfY + addY,
+      angleDeg: kfAngle + addAngle,
+      scaleX: Math.max(0.1, Math.min(3.5, kfScaleX * multScaleX)),
+      scaleY: Math.max(0.1, Math.min(3.5, kfScaleY * multScaleY)),
+      alpha: clamp01(kfAlpha * multAlpha),
+      noteAlpha: clamp01(kfNoteAlpha * multNoteAlpha),
+      notesVisible: kfNotesVisible && envNotesVis,
+      strumsVisible: kfStrumsVisible && envStrumsVis
     };
   }
 
-  var MOD_PRESETS = ["Wave Strum", "Drunk Sway", "360 Spin Drop", "Beat Bounce", "Ghost Fade", "Bounce Shift"];
+  var MOD_PRESETS = [
+    "Keyframe Slide",
+    "Hide Opp Notes",
+    "Show Opp Notes",
+    "Fade Notes 35%",
+    "Hide Strums",
+    "Wave Strum",
+    "Drunk Sway",
+    "360 Spin Drop",
+    "Beat Bounce",
+    "Ghost Fade",
+    "Bounce Shift"
+  ];
 
   function createPresetEvent(presetName, startStep) {
     var safeStart = Math.max(0, Math.round(startStep || 0));
@@ -137,6 +247,7 @@
       id: FC.nextId(),
       name: presetName,
       target: "ALL",
+      targetLanes: [],
       startStep: safeStart,
       endStep: safeStart + 16,
       easing: "SINE_IN_OUT",
@@ -150,9 +261,50 @@
       angleDeg: 0,
       scaleX: 1,
       scaleY: 1,
-      alpha: 1
+      alpha: 1,
+      noteAlpha: 1,
+      notesVisible: true,
+      strumsVisible: true
     };
     switch (presetName) {
+      case "Keyframe Slide":
+        base.endStep = safeStart + 8;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.offsetX = 48;
+        base.offsetY = -20;
+        base.angleDeg = 180;
+        break;
+      case "Hide Opp Notes":
+        base.target = "OPPONENT";
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.notesVisible = false;
+        base.noteAlpha = 0;
+        break;
+      case "Show Opp Notes":
+        base.target = "OPPONENT";
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.notesVisible = true;
+        base.noteAlpha = 1;
+        break;
+      case "Fade Notes 35%":
+        base.endStep = safeStart + 8;
+        base.easing = "SINE_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.noteAlpha = 0.35;
+        break;
+      case "Hide Strums":
+        base.target = "OPPONENT";
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.strumsVisible = false;
+        base.alpha = 0;
+        break;
       case "Wave Strum":
         base.endStep = safeStart + 32;
         base.waveAmpX = 18;
@@ -185,6 +337,7 @@
         base.easing = "CUBIC_IN_OUT";
         base.behavior = "PING_PONG";
         base.alpha = 0.2;
+        base.noteAlpha = 0.25;
         break;
       case "Bounce Shift":
         base.target = "PLAYER";
@@ -198,6 +351,8 @@
 
   FC.MOD_PRESETS = MOD_PRESETS;
   FC.targetMatchesLane = targetMatchesLane;
+  FC.eventMatchesLane = eventMatchesLane;
+  FC.effectiveLanesForEvent = effectiveLanesForEvent;
   FC.evaluateLaneTransform = evaluateLaneTransform;
   FC.createPresetEvent = createPresetEvent;
 })(window.FunkinChart = window.FunkinChart || {});

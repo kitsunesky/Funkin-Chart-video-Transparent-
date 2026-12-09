@@ -805,9 +805,25 @@ object MultiEngineChartCodec {
     sb.appendLine("  end")
     sb.appendLine("end")
     sb.appendLine()
+    sb.appendLine("local hiddenNoteLanes = {}")
+    sb.appendLine("local laneNoteAlpha = {}")
+    sb.appendLine()
+    sb.appendLine("function onUpdatePost(elapsed)")
+    sb.appendLine("  for i = 0, getProperty('notes.length') - 1 do")
+    sb.appendLine("    local d = getPropertyFromGroup('notes', i, 'noteData')")
+    sb.appendLine("    local m = getPropertyFromGroup('notes', i, 'mustPress')")
+    sb.appendLine("    local u = m and (d + 4) or d")
+    sb.appendLine("    if hiddenNoteLanes[u] == true then")
+    sb.appendLine("      setPropertyFromGroup('notes', i, 'visible', false)")
+    sb.appendLine("    elseif laneNoteAlpha[u] ~= nil then")
+    sb.appendLine("      setPropertyFromGroup('notes', i, 'alpha', laneNoteAlpha[u])")
+    sb.appendLine("    end")
+    sb.appendLine("  end")
+    sb.appendLine("end")
+    sb.appendLine()
     sb.appendLine("function onStepHit()")
     for ((idx, ev) in events.withIndex()) {
-      val lanes = (0..7).filter { ev.target.matchesLane(it) }
+      val lanes = (0..7).filter { ev.matchesLane(it) }
       val durSec = ((ev.endStep - ev.startStep).coerceAtLeast(1f) * (FnfChart.stepCrochetMs(chart.bpm) / 1000.0))
       val durStr = String.format(Locale.US, "%.3f", durSec)
       sb.appendLine("  if curStep == ${ev.startStep.roundToInt()} then -- ${ev.name}")
@@ -816,7 +832,19 @@ object MultiEngineChartCodec {
         if (ev.offsetX != 0f) sb.appendLine("    noteTweenX('${tag}_x', $lane, defaultStrumX[$lane] + ${ev.offsetX}, $durStr, '${ev.easing.psychLuaName}')")
         if (ev.offsetY != 0f) sb.appendLine("    noteTweenY('${tag}_y', $lane, defaultStrumY[$lane] + ${ev.offsetY}, $durStr, '${ev.easing.psychLuaName}')")
         if (ev.angleDeg != 0f) sb.appendLine("    noteTweenAngle('${tag}_ang', $lane, ${ev.angleDeg}, $durStr, '${ev.easing.psychLuaName}')")
-        if (ev.alpha != 1f) sb.appendLine("    noteTweenAlpha('${tag}_a', $lane, ${ev.alpha}, $durStr, '${ev.easing.psychLuaName}')")
+        if (ev.alpha != 1f || !ev.strumsVisible) {
+          val targetStrumA = if (ev.strumsVisible) ev.alpha else 0f
+          sb.appendLine("    noteTweenAlpha('${tag}_a', $lane, $targetStrumA, $durStr, '${ev.easing.psychLuaName}')")
+        }
+        if (!ev.notesVisible) {
+          sb.appendLine("    hiddenNoteLanes[$lane] = true")
+        } else if (ev.noteAlpha != 1f) {
+          sb.appendLine("    hiddenNoteLanes[$lane] = false")
+          sb.appendLine("    laneNoteAlpha[$lane] = ${ev.noteAlpha}")
+        } else {
+          sb.appendLine("    hiddenNoteLanes[$lane] = false")
+          sb.appendLine("    laneNoteAlpha[$lane] = 1")
+        }
       }
       sb.appendLine("  end")
     }

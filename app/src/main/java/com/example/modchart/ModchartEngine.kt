@@ -58,26 +58,97 @@ object ModchartEngine {
     }
   }
 
+  private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
   fun evaluateLaneTransform(
     lane: Int,
     timeMs: Double,
     currentStep: Double,
     events: List<ModchartEvent>,
   ): LaneTransform {
-    var totalX = 0f
-    var totalY = 0f
-    var totalAngle = 0f
-    var totalScaleX = 1f
-    var totalScaleY = 1f
-    var totalAlpha = 1f
-
     val secTime = (timeMs / 1000.0).toFloat()
     val lanePhase = (lane % 4) * 0.85f + (if (lane >= 4) 1.5f else 0f)
+    val stepFloat = currentStep.toFloat()
+
+    // Track 1: Sequential Keyframe State Chain (KEYFRAME_EASE / STEP_INSTANT)
+    // Interpolates smoothly FROM previous keyframe state TO next keyframe state using keyframe easing.
+    var kfX = 0f
+    var kfY = 0f
+    var kfAngle = 0f
+    var kfScaleX = 1f
+    var kfScaleY = 1f
+    var kfAlpha = 1f
+    var kfNoteAlpha = 1f
+    var kfNotesVisible = true
+    var kfStrumsVisible = true
+
+    val keyframeEvents = events
+      .filter {
+        it.matchesLane(lane) &&
+          (it.behavior == ModchartBehavior.KEYFRAME_EASE || it.behavior == ModchartBehavior.STEP_INSTANT)
+      }
+      .sortedWith(compareBy<ModchartEvent> { it.startStep }.thenBy { it.endStep })
+
+    for (kf in keyframeEvents) {
+      if (stepFloat < kf.startStep) break
+
+      val wavePhase = secTime * kf.waveSpeed * 2f * PI.toFloat() + lanePhase
+      val waveX = sin(wavePhase) * kf.waveAmpX
+      val waveY = cos(wavePhase) * kf.waveAmpY
+      val drunkX = sin(secTime * 2.4f + lane * 0.65f) * kf.drunkAmp
+      val drunkY = cos(secTime * 3.1f + lane * 0.9f) * (kf.drunkAmp * 0.6f)
+
+      val targetX = kf.offsetX + waveX + drunkX
+      val targetY = kf.offsetY + waveY + drunkY
+      val targetNoteAlpha = if (kf.notesVisible) kf.noteAlpha else 0f
+      val targetStrumAlpha = if (kf.strumsVisible) kf.alpha else 0f
+
+      val span = (kf.endStep - kf.startStep).coerceAtLeast(0.01f)
+      if (kf.behavior == ModchartBehavior.STEP_INSTANT || stepFloat >= kf.endStep) {
+        kfX = targetX
+        kfY = targetY
+        kfAngle = kf.angleDeg
+        kfScaleX = kf.scaleX
+        kfScaleY = kf.scaleY
+        kfAlpha = targetStrumAlpha
+        kfNoteAlpha = targetNoteAlpha
+        kfNotesVisible = kf.notesVisible
+        kfStrumsVisible = kf.strumsVisible
+      } else {
+        val rawT = ((stepFloat - kf.startStep) / span).coerceIn(0f, 1f)
+        val e = applyEasing(kf.easing, rawT)
+        kfX = lerp(kfX, targetX, e)
+        kfY = lerp(kfY, targetY, e)
+        kfAngle = lerp(kfAngle, kf.angleDeg, e)
+        kfScaleX = lerp(kfScaleX, kf.scaleX, e)
+        kfScaleY = lerp(kfScaleY, kf.scaleY, e)
+        kfAlpha = lerp(kfAlpha, targetStrumAlpha, e)
+        kfNoteAlpha = lerp(kfNoteAlpha, targetNoteAlpha, e)
+        // Keep visible while interpolating opacity smoothly until target end
+        if (!kf.notesVisible && rawT >= 0.999f) kfNotesVisible = false
+        else if (kf.notesVisible) kfNotesVisible = true
+        if (!kf.strumsVisible && rawT >= 0.999f) kfStrumsVisible = false
+        else if (kf.strumsVisible) kfStrumsVisible = true
+      }
+    }
+
+    // Track 2: Layered Envelope Modifiers (ACTIVE_WINDOW, TWEEN_HOLD, PING_PONG)
+    var totalX = kfX
+    var totalY = kfY
+    var totalAngle = kfAngle
+    var totalScaleX = kfScaleX
+    var totalScaleY = kfScaleY
+    var totalAlpha = kfAlpha
+    var totalNoteAlpha = kfNoteAlpha
+    var notesVis = kfNotesVisible
+    var strumsVis = kfStrumsVisible
 
     for (event in events) {
-      if (!event.target.matchesLane(lane)) continue
+      if (!event.matchesLane(lane)) continue
+      if (event.behavior == ModchartBehavior.KEYFRAME_EASE || event.behavior == ModchartBehavior.STEP_INSTANT) {
+        continue
+      }
       val span = (event.endStep - event.startStep).coerceAtLeast(0.25f)
-      val stepFloat = currentStep.toFloat()
 
       val weight: Float =
         when (event.behavior) {
@@ -93,14 +164,11 @@ object ModchartEngine {
               0f
             } else {
               val localT = ((stepFloat - event.startStep) / span).coerceIn(0f, 1f)
-              // Smooth ramp in/out across first and last 15% of window for clean loops
-              val env =
-                when {
-                  localT < 0.15f -> applyEasing(event.easing, localT / 0.15f)
-                  localT > 0.85f -> applyEasing(event.easing, (1f - localT) / 0.15f)
-                  else -> 1f
-                }
-              env
+              when {
+                localT < 0.15f -> applyEasing(event.easing, localT / 0.15f)
+                localT > 0.85f -> applyEasing(event.easing, (1f - localT) / 0.15f)
+                else -> 1f
+              }
             }
           }
           ModchartBehavior.PING_PONG -> {
@@ -116,6 +184,7 @@ object ModchartEngine {
               }
             }
           }
+          else -> 0f
         }
 
       if (weight == 0f) continue
@@ -132,6 +201,9 @@ object ModchartEngine {
       totalScaleX *= (1f + (event.scaleX - 1f) * weight)
       totalScaleY *= (1f + (event.scaleY - 1f) * weight)
       totalAlpha *= (1f + (event.alpha - 1f) * weight)
+      totalNoteAlpha *= (1f + (event.noteAlpha - 1f) * weight)
+      if (!event.notesVisible && weight >= 0.98f) notesVis = false
+      if (!event.strumsVisible && weight >= 0.98f) strumsVis = false
     }
 
     return LaneTransform(
@@ -140,7 +212,10 @@ object ModchartEngine {
       angleDeg = totalAngle,
       scaleX = totalScaleX.coerceIn(0.1f, 3.5f),
       scaleY = totalScaleY.coerceIn(0.1f, 3.5f),
-      alpha = totalAlpha.coerceIn(0f, 1f),
+      alpha = (if (strumsVis) totalAlpha else 0f).coerceIn(0f, 1f),
+      noteAlpha = (if (notesVis) totalNoteAlpha else 0f).coerceIn(0f, 1f),
+      notesVisible = notesVis,
+      strumsVisible = strumsVis,
     )
   }
 
@@ -202,6 +277,74 @@ object ModchartEngine {
           easing = ModchartEasing.CUBIC_IN_OUT,
           behavior = ModchartBehavior.PING_PONG,
           alpha = 0.2f,
+          noteAlpha = 0.2f,
+        )
+      "Hide Opp Notes" ->
+        ModchartEvent(
+          name = "Hide Opp Notes",
+          target = ModchartTarget.OPPONENT,
+          targetLanes = setOf(0, 1, 2, 3),
+          startStep = safeStart,
+          endStep = safeStart + 1f,
+          easing = ModchartEasing.LINEAR,
+          behavior = ModchartBehavior.STEP_INSTANT,
+          alpha = 1f,
+          noteAlpha = 0f,
+          notesVisible = false,
+          strumsVisible = true,
+        )
+      "Show Opp Notes" ->
+        ModchartEvent(
+          name = "Show Opp Notes",
+          target = ModchartTarget.OPPONENT,
+          targetLanes = setOf(0, 1, 2, 3),
+          startStep = safeStart,
+          endStep = safeStart + 8f,
+          easing = ModchartEasing.QUAD_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          alpha = 1f,
+          noteAlpha = 1f,
+          notesVisible = true,
+          strumsVisible = true,
+        )
+      "Fade Notes 35%" ->
+        ModchartEvent(
+          name = "Fade Notes 35%",
+          target = ModchartTarget.PLAYER,
+          targetLanes = setOf(4, 5, 6, 7),
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.SINE_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          alpha = 1f,
+          noteAlpha = 0.35f,
+          notesVisible = true,
+        )
+      "Keyframe Slide" ->
+        ModchartEvent(
+          name = "Keyframe Slide",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.BACK_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          offsetX = 64f,
+          offsetY = 20f,
+          angleDeg = 180f,
+        )
+      "Hide Strums" ->
+        ModchartEvent(
+          name = "Hide Strums",
+          target = ModchartTarget.OPPONENT,
+          targetLanes = setOf(0, 1, 2, 3),
+          startStep = safeStart,
+          endStep = safeStart + 1f,
+          easing = ModchartEasing.LINEAR,
+          behavior = ModchartBehavior.STEP_INSTANT,
+          alpha = 0f,
+          noteAlpha = 0.6f,
+          strumsVisible = false,
+          notesVisible = true,
         )
       else ->
         ModchartEvent(
@@ -216,6 +359,17 @@ object ModchartEngine {
     }
   }
 
-  val presetNames =
-    listOf("Wave Strum", "Drunk Sway", "360 Spin Drop", "Beat Bounce", "Ghost Fade", "Bounce Shift")
+  val presetNames = listOf(
+    "Wave Strum",
+    "Drunk Sway",
+    "Keyframe Slide",
+    "Hide Opp Notes",
+    "Show Opp Notes",
+    "Fade Notes 35%",
+    "Hide Strums",
+    "360 Spin Drop",
+    "Beat Bounce",
+    "Ghost Fade",
+    "Bounce Shift",
+  )
 }

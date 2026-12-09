@@ -174,11 +174,18 @@
                 <label class="fc-field">
                   <span>Behavior</span>
                   <select id="mod-behavior">
+                    <option value="KEYFRAME_EASE">Keyframe Ease</option>
+                    <option value="STEP_INSTANT">Step Instant</option>
                     <option value="ACTIVE_WINDOW">Active Window</option>
                     <option value="TWEEN_HOLD">Tween &amp; Hold</option>
                     <option value="PING_PONG">Ping-Pong Pulse</option>
                   </select>
                 </label>
+              </div>
+
+              <div class="fc-field">
+                <span>Edit Individual Arrows (Multi-Select 0..7)</span>
+                <div class="fc-chip-row" id="mod-lane-pills"></div>
               </div>
 
               <div class="fc-sliders-grid">
@@ -219,9 +226,18 @@
                   <input type="range" id="mod-scaleY" min="0.2" max="2.5" step="0.05" value="1">
                 </label>
                 <label class="fc-slider-field">
-                  <span>Alpha: <b id="val-alpha">1.00</b></span>
+                  <span>Strum Opacity: <b id="val-alpha">1.00</b></span>
                   <input type="range" id="mod-alpha" min="0" max="1" step="0.02" value="1">
                 </label>
+                <label class="fc-slider-field">
+                  <span>Note Opacity: <b id="val-noteAlpha">1.00</b></span>
+                  <input type="range" id="mod-noteAlpha" min="0" max="1" step="0.02" value="1">
+                </label>
+              </div>
+
+              <div class="fc-chip-row">
+                <button type="button" id="btn-mod-notes-vis" class="fc-chip fc-chip-active">Notes Visible: ON</button>
+                <button type="button" id="btn-mod-strums-vis" class="fc-chip fc-chip-active">Strums Visible: ON</button>
               </div>
             </div>
           </div>
@@ -292,6 +308,47 @@
               <div class="fc-card-title">ATLAS STATUS &amp; SLICED PREVIEW</div>
               <div id="noteskin-status" class="fc-mono-box">No custom noteskin loaded. Using built-in 2021 FNF vector arrows.</div>
               <canvas id="noteskin-preview-canvas" width="520" height="120" class="fc-skin-preview"></canvas>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">CUSTOM NOTE SPLASH (PNG + SPARROW XML)</div>
+              <p class="fc-muted">Load noteSplashes.png and matching Sparrow .xml for custom hit splashes on preview and transparent video.</p>
+              <div class="fc-btn-row">
+                <label class="fc-btn fc-btn-cyan" for="input-splash-png">Load Splash .png</label>
+                <input type="file" id="input-splash-png" accept="image/png,image/*" hidden>
+                <label class="fc-btn fc-btn-magenta" for="input-splash-xml">Load Splash .xml</label>
+                <input type="file" id="input-splash-xml" accept=".xml,text/xml,application/xml" hidden>
+              </div>
+              <div class="fc-btn-row">
+                <button type="button" id="btn-toggle-splash" class="fc-btn fc-btn-outline">Splash Enabled: ON</button>
+                <button type="button" id="btn-clear-splash" class="fc-btn fc-btn-danger">Clear Splash</button>
+              </div>
+              <div id="splash-status" class="fc-mono-box">Using built-in 2021 FNF starburst splashes.</div>
+              <canvas id="splash-preview-canvas" width="520" height="110" class="fc-skin-preview"></canvas>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">CUSTOM HEALTH ICONS &amp; 2021 FNF HUD</div>
+              <p class="fc-muted">Load 2-frame icon-dad.png / icon-bf.png (neutral + losing) or square portraits, customize bar colors and HUD.</p>
+              <div class="fc-btn-row">
+                <label class="fc-btn fc-btn-magenta" for="input-opp-icon">Load Opp Icon .png</label>
+                <input type="file" id="input-opp-icon" accept="image/png,image/*" hidden>
+                <label class="fc-btn fc-btn-cyan" for="input-bf-icon">Load BF Icon .png</label>
+                <input type="file" id="input-bf-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-opp-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear Opp</button>
+                <button type="button" id="btn-clear-bf-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear BF</button>
+              </div>
+              <div id="hud-icon-status" class="fc-mono-box">Icons: Default circles | Score &amp; Time Bar active</div>
+              <div class="fc-chip-row" id="hud-palette-chips"></div>
+              <label class="fc-field">
+                <span>Custom HUD Label / Watermark (Optional)</span>
+                <input type="text" id="input-hud-title" placeholder="e.g. Psych 0.7 | Hard">
+              </label>
+              <div class="fc-chip-row">
+                <button type="button" id="chip-hud-score" class="fc-chip fc-chip-active">Score &amp; Rating</button>
+                <button type="button" id="chip-hud-timebar" class="fc-chip fc-chip-active">Song Time Bar</button>
+                <button type="button" id="chip-hud-popup" class="fc-chip fc-chip-active">Rating Popup</button>
+              </div>
             </div>
           </div>
 

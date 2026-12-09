@@ -96,16 +96,96 @@ data class CustomNoteskin(
   }
 }
 
+data class CustomSplash(
+  val sheetName: String? = null,
+  val xmlName: String? = null,
+  val rawXml: String? = null,
+  val bitmap: Bitmap? = null,
+  val imageBitmap: ImageBitmap? = null,
+  val byDirection: Map<FnfDirection, List<SparrowSubTexture>> = emptyMap(),
+  val totalFrames: Int = 0,
+  val enabled: Boolean = true,
+) {
+  val detectedDirectionCount: Int
+    get() = FnfDirection.entries.count { byDirection[it]?.isNotEmpty() == true }
+
+  val isReady: Boolean
+    get() = enabled && bitmap != null && imageBitmap != null && detectedDirectionCount > 0
+
+  fun splashFrameAt(direction: FnfDirection, progress: Float): SparrowSubTexture? {
+    val frames = byDirection[direction].orEmpty()
+      .ifEmpty { FnfDirection.entries.firstNotNullOfOrNull { byDirection[it]?.takeIf { l -> l.isNotEmpty() } }.orEmpty() }
+    if (frames.isEmpty()) return null
+    val idx = (progress.coerceIn(0f, 0.999f) * frames.size).toInt().coerceIn(0, frames.lastIndex)
+    return frames[idx]
+  }
+}
+
+data class CustomHudConfig(
+  val oppIconName: String? = null,
+  val oppIconBitmap: Bitmap? = null,
+  val oppIconImageBitmap: ImageBitmap? = null,
+  val bfIconName: String? = null,
+  val bfIconBitmap: Bitmap? = null,
+  val bfIconImageBitmap: ImageBitmap? = null,
+  val oppBarColorArgb: Int = 0xFFAF66CE.toInt(),
+  val bfBarColorArgb: Int = 0xFF31B0D1.toInt(),
+  val showScoreText: Boolean = true,
+  val showTimeBar: Boolean = true,
+  val showRatingPopup: Boolean = true,
+  val customHudTitle: String = "",
+)
+
 object SparrowXmlParser {
 
   private val tagRegex = Regex("<SubTexture\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
   private val atlasRegex = Regex("<TextureAtlas\\b([^>]*)>", RegexOption.IGNORE_CASE)
   private val attrRegex = Regex("([A-Za-z0-9_:-]+)\\s*=\\s*\"([^\"]*)\"")
 
-  fun parse(
-    rawXml: String,
-    preset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
-  ): Result<ParsedNoteskinAtlas> = runCatching {
+  fun parseSplash(rawXml: String): Result<Pair<Map<FnfDirection, List<SparrowSubTexture>>, Int>> = runCatching {
+    val (_, subTextures) = parseRawSubTextures(rawXml)
+    val grouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    val normalizedGrouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    for (st in subTextures) {
+      val prefix = st.name.replace(Regex("\\d+$"), "").trim().lowercase()
+      grouped.getOrPut(prefix) { mutableListOf() }.add(st)
+      val norm = prefix.replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ").trim()
+      normalizedGrouped.getOrPut(norm) { mutableListOf() }.add(st)
+    }
+    grouped.values.forEach { list -> list.sortBy { it.name } }
+    normalizedGrouped.values.forEach { list -> list.sortBy { it.name } }
+
+    val byDir = FnfDirection.entries.associateWith { dir ->
+      val dirName = dir.name.lowercase()
+      val colorName = when (dir) {
+        FnfDirection.LEFT -> "purple"
+        FnfDirection.DOWN -> "blue"
+        FnfDirection.UP -> "green"
+        FnfDirection.RIGHT -> "red"
+      }
+      val candidates = listOf(
+        "note splash $colorName 1",
+        "note splash $colorName 2",
+        "note splash $colorName",
+        "$colorName splash",
+        "splash $colorName",
+        "note splash $dirName 1",
+        "note splash $dirName",
+        "$dirName splash",
+        "splash $dirName",
+        colorName,
+        dirName,
+      )
+      val exact = findAnim(grouped, normalizedGrouped, candidates)
+      exact.ifEmpty {
+        // Fallback: any splash texture if custom sheet uses generic naming
+        normalizedGrouped.entries.firstOrNull { (k, v) -> k.contains("splash") && v.isNotEmpty() }?.value.orEmpty()
+      }
+    }
+    byDir to subTextures.size
+  }
+
+  private fun parseRawSubTextures(rawXml: String): Pair<String?, List<SparrowSubTexture>> {
     val cleaned = rawXml.trim().removePrefix("\uFEFF")
     val atlasMatch = atlasRegex.find(cleaned)
       ?: error("Missing <TextureAtlas> root tag in Sparrow XML.")
@@ -148,6 +228,14 @@ object SparrowXmlParser {
     if (subTextures.isEmpty()) {
       error("No <SubTexture> entries found in Sparrow XML.")
     }
+    return imagePathHint to subTextures
+  }
+
+  fun parse(
+    rawXml: String,
+    preset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
+  ): Result<ParsedNoteskinAtlas> = runCatching {
+    val (imagePathHint, subTextures) = parseRawSubTextures(rawXml)
 
     val grouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
     val normalizedGrouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()

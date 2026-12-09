@@ -55,31 +55,57 @@
       }
       return Math.max(curTime, maxNoteEnd, 4000);
     };
+    chart.bpmChangePoints = function () {
+      var points = [{ t: 0, bpm: Math.max(1, chart.bpm) }];
+      var starts = chart.sectionStartTimesMs();
+      for (var i = 0; i < chart.sections.length; i++) {
+        var s = chart.sections[i];
+        if (s.changeBpm && s.bpm > 0) {
+          points.push({ t: starts[i] || 0, bpm: Math.max(1, s.bpm) });
+        }
+      }
+      var evs = chart.events || [];
+      for (var j = 0; j < evs.length; j++) {
+        var ev = evs[j];
+        var name = String(ev.eventName || "").toLowerCase();
+        if (name === "change bpm" || name === "bpm change") {
+          var nextBpm = parseFloat(ev.value1);
+          if (!isNaN(nextBpm) && nextBpm >= 20) {
+            points.push({ t: Math.max(0, ev.timeMs || 0), bpm: Math.min(600, nextBpm) });
+          }
+        }
+      }
+      points.sort(function (a, b) { return a.t - b.t; });
+      return points;
+    };
     chart.timeToStep = function (timeMs) {
-      if (!chart.sections.length) return timeMs / stepCrochetMs(chart.bpm);
+      var points = chart.bpmChangePoints();
+      if (points.length <= 1) return timeMs / stepCrochetMs(Math.max(1, chart.bpm));
       var curTime = 0;
       var curStep = 0;
       var activeBpm = Math.max(1, chart.bpm);
-      for (var i = 0; i < chart.sections.length; i++) {
-        var sec = chart.sections[i];
-        if (sec.changeBpm && sec.bpm > 0) activeBpm = sec.bpm;
+      for (var i = 0; i < points.length; i++) {
+        var pt = points[i];
+        if (pt.t <= curTime + 0.001) {
+          activeBpm = pt.bpm;
+          continue;
+        }
         var sMs = stepCrochetMs(activeBpm);
-        var stepCnt = sec.sectionBeats > 0 ? Math.max(1, Math.round(sec.sectionBeats * 4)) : Math.max(1, sec.lengthInSteps || 16);
-        var secDur = stepCnt * sMs;
-        if (timeMs <= curTime + secDur) {
+        if (timeMs <= pt.t) {
           return curStep + Math.max(0, (timeMs - curTime) / sMs);
         }
-        curTime += secDur;
-        curStep += stepCnt;
+        curStep += (pt.t - curTime) / sMs;
+        curTime = pt.t;
+        activeBpm = pt.bpm;
       }
-      return curStep + (timeMs - curTime) / stepCrochetMs(activeBpm);
+      return curStep + Math.max(0, (timeMs - curTime) / stepCrochetMs(activeBpm));
     };
     chart.effectiveBpmAt = function (timeMs) {
-      var starts = chart.sectionStartTimesMs();
+      var points = chart.bpmChangePoints();
       var activeBpm = Math.max(1, chart.bpm);
-      for (var i = 0; i < chart.sections.length; i++) {
-        if (starts[i] <= timeMs + 0.001) {
-          if (chart.sections[i].changeBpm && chart.sections[i].bpm > 0) activeBpm = chart.sections[i].bpm;
+      for (var i = 0; i < points.length; i++) {
+        if (points[i].t <= timeMs + 0.001) {
+          activeBpm = points[i].bpm;
         } else {
           break;
         }

@@ -18,6 +18,7 @@ import com.example.model.ModchartEvent
 import com.example.model.ModchartTarget
 import com.example.model.NoteskinEnginePreset
 import com.example.model.SparrowXmlParser
+import com.example.render.ScrollTimeline
 import com.example.render.StageEvaluator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -499,6 +500,99 @@ class FunkinChartEngineTest {
     val codenameParsed = MultiEngineChartCodec.parseChart(codenameJson).getOrThrow()
     assertEquals(2, codenameParsed.events.size)
     assertEquals("0.05", codenameParsed.events[0].value1)
+  }
+
+  @Test
+  fun `splash parser, smooth scroll timeline, change bpm, and keyframe modchart evaluation work cleanly`() {
+    val splashXml = """
+      <TextureAtlas imagePath="noteSplashes.png">
+        <SubTexture name="note splash purple 10000" x="0" y="0" width="200" height="200"/>
+        <SubTexture name="note splash blue 10000" x="200" y="0" width="200" height="200"/>
+        <SubTexture name="note splash green 10000" x="0" y="200" width="200" height="200"/>
+        <SubTexture name="note splash red 10000" x="200" y="200" width="200" height="200"/>
+      </TextureAtlas>
+    """.trimIndent()
+    val (byDir, totalCount) = SparrowXmlParser.parseSplash(splashXml).getOrThrow()
+    assertEquals(4, totalCount)
+    assertTrue(FnfDirection.entries.all { byDir[it]?.isNotEmpty() == true })
+
+    // Smooth ScrollTimeline across "Change Scroll Speed" & "Change BPM"
+    val chart = FnfChart(
+      songName = "SmoothTest",
+      bpm = 120f,
+      speed = 2.0f,
+      sections = listOf(
+        FnfSection(index = 0, bpm = 120f, mustHitSection = true, notes = listOf(FnfNote(strumTimeMs = 1500.0, lane = 4))),
+      ),
+      events = listOf(
+        FnfSongEvent(timeMs = 1000.0, eventName = "Change Scroll Speed", value1 = "1.5", value2 = "1.0"),
+        FnfSongEvent(timeMs = 1000.0, eventName = "Change BPM", value1 = "240", value2 = ""),
+        FnfSongEvent(timeMs = 1200.0, eventName = "Set Note Visibility", value1 = "0,3", value2 = "false"),
+        FnfSongEvent(timeMs = 1400.0, eventName = "Set Note Opacity", value1 = "bf", value2 = "0.4"),
+      ),
+    )
+    assertEquals(120f, chart.effectiveBpmAt(500.0), 0.01f)
+    assertEquals(240f, chart.effectiveBpmAt(1200.0), 0.01f)
+    // At t=1000ms under 120 BPM (125ms/step), step = 8.0; 500ms later at 240 BPM (62.5ms/step), step = 8 + 8 = 16
+    assertEquals(8.0, chart.timeToStep(1000.0), 0.01)
+    assertEquals(16.0, chart.timeToStep(1500.0), 0.01)
+
+    val timeline = ScrollTimeline.fromChart(chart)
+    // Verify integral continuity across ramp start (1000ms) and ramp end (2000ms)
+    val beforeRamp = timeline.integralAt(999.9)
+    val atRampStart = timeline.integralAt(1000.0)
+    assertTrue(kotlin.math.abs(atRampStart - beforeRamp) < 1.0)
+    val midSpeed = timeline.speedAt(1500.0)
+    assertEquals(2.5, midSpeed, 0.05) // midpoint between 2.0 and 3.0 via SineInOut
+    assertEquals(3.0, timeline.speedAt(2100.0), 0.01)
+
+    // Visibility + Opacity Song Events + HUD stats
+    val fx = StageEvaluator.evaluateSongEvents(chart, timeMs = 1500.0)
+    assertFalse(fx.notesVisible[0])
+    assertFalse(fx.notesVisible[3])
+    assertTrue(fx.notesVisible[1])
+    assertEquals(0.4f, fx.noteAlphaMult[4], 0.01f)
+
+    val hudStats = StageEvaluator.evaluateHudStats(chart.allNotesSorted(), timeMs = 1550.0)
+    assertTrue(hudStats.score > 0)
+    assertEquals(1, hudStats.combo)
+
+    // Per-arrow KEYFRAME_EASE + STEP_INSTANT modchart chain
+    val kfEvents = listOf(
+      ModchartEvent(
+        name = "Move Lane 2",
+        targetLanes = setOf(2, 5),
+        startStep = 0f,
+        endStep = 10f,
+        easing = ModchartEasing.LINEAR,
+        behavior = ModchartBehavior.KEYFRAME_EASE,
+        offsetX = 80f,
+        noteAlpha = 0.2f,
+      ),
+      ModchartEvent(
+        name = "Hide Lane 2 Notes",
+        targetLanes = setOf(2),
+        startStep = 8f,
+        endStep = 9f,
+        behavior = ModchartBehavior.STEP_INSTANT,
+        offsetX = 80f,
+        notesVisible = false,
+        noteAlpha = 0f,
+      ),
+    )
+    val lane2Mid = ModchartEngine.evaluateLaneTransform(lane = 2, timeMs = 500.0, currentStep = 5.0, events = kfEvents)
+    assertEquals(40f, lane2Mid.offsetX, 0.01f)
+    assertEquals(0.6f, lane2Mid.noteAlpha, 0.01f)
+    assertTrue(lane2Mid.notesVisible)
+
+    val lane2AfterHide = ModchartEngine.evaluateLaneTransform(lane = 2, timeMs = 1200.0, currentStep = 9.0, events = kfEvents)
+    assertFalse(lane2AfterHide.notesVisible)
+    assertEquals(0f, lane2AfterHide.noteAlpha, 0.01f)
+
+    val lane5After = ModchartEngine.evaluateLaneTransform(lane = 5, timeMs = 1200.0, currentStep = 10.0, events = kfEvents)
+    assertTrue(lane5After.notesVisible)
+    assertEquals(80f, lane5After.offsetX, 0.01f)
+    assertEquals(0.2f, lane5After.noteAlpha, 0.01f)
   }
 
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {

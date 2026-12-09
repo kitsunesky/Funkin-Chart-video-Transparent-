@@ -77,6 +77,10 @@ data class FnfSongEvent(
 
 enum class FnfEventPreset(val eventName: String, val defaultVal1: String, val defaultVal2: String) {
   ADD_CAMERA_ZOOM("Add Camera Zoom", "0.03", "0.04"),
+  CHANGE_SCROLL_SPEED("Change Scroll Speed", "1.45", "0.5"),
+  CHANGE_BPM("Change BPM", "160", ""),
+  SET_NOTE_VISIBILITY("Set Note Visibility", "OPPONENT", "false"),
+  SET_NOTE_OPACITY("Set Note Opacity", "OPPONENT", "0.25"),
   HEY("Hey!", "Both", ""),
   PLAY_ANIMATION("Play Animation", "hey", "bf"),
   CAMERA_FLASH("Camera Flash", "1.0", "FFFFFF"),
@@ -135,14 +139,35 @@ data class FnfChart(
     return maxOf(lastSectionEnd, maxNoteEnd, 4000.0)
   }
 
-  fun effectiveBpmAt(timeMs: Double): Float {
+  fun bpmChangePoints(): List<Pair<Double, Float>> {
+    val points = mutableListOf(0.0 to bpm.coerceAtLeast(1f))
     val starts = sectionStartTimesMs()
     var activeBpm = bpm.coerceAtLeast(1f)
     for (i in sections.indices) {
-      if (starts[i] <= timeMs + 0.001) {
-        if (sections[i].changeBpm && sections[i].bpm > 0f) {
-          activeBpm = sections[i].bpm
+      val s = sections[i]
+      if (s.changeBpm && s.bpm > 0f) {
+        activeBpm = s.bpm.coerceAtLeast(1f)
+        points.add(starts[i] to activeBpm)
+      }
+    }
+    for (ev in events) {
+      if (ev.eventName.equals("Change BPM", ignoreCase = true) ||
+        ev.eventName.equals("BPM Change", ignoreCase = true)
+      ) {
+        val nextBpm = ev.value1.trim().toFloatOrNull()
+        if (nextBpm != null && nextBpm >= 20f) {
+          points.add(ev.timeMs.coerceAtLeast(0.0) to nextBpm.coerceAtMost(600f))
         }
+      }
+    }
+    return points.sortedBy { it.first }
+  }
+
+  fun effectiveBpmAt(timeMs: Double): Float {
+    var activeBpm = bpm.coerceAtLeast(1f)
+    for ((t, b) in bpmChangePoints()) {
+      if (t <= timeMs + 0.001) {
+        activeBpm = b
       } else {
         break
       }
@@ -151,24 +176,25 @@ data class FnfChart(
   }
 
   fun timeToStep(timeMs: Double): Double {
-    if (sections.isEmpty()) return timeMs / stepCrochetMs(bpm.coerceAtLeast(1f))
+    val points = bpmChangePoints()
+    if (points.size <= 1) return timeMs / stepCrochetMs(bpm.coerceAtLeast(1f))
     var curTime = 0.0
     var curStep = 0.0
     var activeBpm = bpm.coerceAtLeast(1f)
-    for (section in sections) {
-      if (section.changeBpm && section.bpm > 0f) {
-        activeBpm = section.bpm
+    for ((ptTime, ptBpm) in points) {
+      if (ptTime <= curTime + 0.001) {
+        activeBpm = ptBpm
+        continue
       }
       val stepMs = stepCrochetMs(activeBpm)
-      val secDuration = section.stepCount * stepMs
-      if (timeMs <= curTime + secDuration) {
+      if (timeMs <= ptTime) {
         return curStep + ((timeMs - curTime) / stepMs).coerceAtLeast(0.0)
       }
-      curTime += secDuration
-      curStep += section.stepCount
+      curStep += (ptTime - curTime) / stepMs
+      curTime = ptTime
+      activeBpm = ptBpm
     }
-    val tailStepMs = stepCrochetMs(activeBpm)
-    return curStep + (timeMs - curTime) / tailStepMs
+    return curStep + ((timeMs - curTime) / stepCrochetMs(activeBpm)).coerceAtLeast(0.0)
   }
 
   fun stepToTime(targetStep: Double): Double {
@@ -245,6 +271,8 @@ enum class ModchartEasing(val label: String, val psychLuaName: String) {
 }
 
 enum class ModchartBehavior(val label: String) {
+  KEYFRAME_EASE("Keyframe Ease"),
+  STEP_INSTANT("Step Instant"),
   ACTIVE_WINDOW("Active Window"),
   TWEEN_HOLD("Tween & Hold"),
   PING_PONG("Ping-Pong Pulse"),
@@ -254,6 +282,8 @@ data class ModchartEvent(
   val id: String = UUID.randomUUID().toString(),
   val name: String = "Strum Mod",
   val target: ModchartTarget = ModchartTarget.ALL,
+  /** Optional multi-arrow lane mask (0..7). When non-empty, overrides `target`. */
+  val targetLanes: Set<Int> = emptySet(),
   val startStep: Float = 0f,
   val endStep: Float = 16f,
   val easing: ModchartEasing = ModchartEasing.SINE_IN_OUT,
@@ -267,8 +297,19 @@ data class ModchartEvent(
   val angleDeg: Float = 0f,
   val scaleX: Float = 1f,
   val scaleY: Float = 1f,
+  /** Strum / master opacity (0f..1f). */
   val alpha: Float = 1f,
-)
+  /** Note & sustain opacity (0f..1f). */
+  val noteAlpha: Float = 1f,
+  val notesVisible: Boolean = true,
+  val strumsVisible: Boolean = true,
+) {
+  fun matchesLane(lane: Int): Boolean =
+    if (targetLanes.isNotEmpty()) lane in targetLanes else target.matchesLane(lane)
+
+  fun effectiveLanes(): Set<Int> =
+    if (targetLanes.isNotEmpty()) targetLanes else (0..7).filter { target.matchesLane(it) }.toSet()
+}
 
 data class LaneTransform(
   val offsetX: Float = 0f,
@@ -277,6 +318,9 @@ data class LaneTransform(
   val scaleX: Float = 1f,
   val scaleY: Float = 1f,
   val alpha: Float = 1f,
+  val noteAlpha: Float = 1f,
+  val notesVisible: Boolean = true,
+  val strumsVisible: Boolean = true,
 )
 
 enum class ExportFormat(val label: String) {

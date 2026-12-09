@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import com.example.model.CustomHudConfig
+import com.example.model.CustomNoteskin
+import com.example.model.CustomSplash
 import com.example.model.FnfChart
 import com.example.model.ModchartEvent
 import com.example.render.FnfStageBitmapRenderer
@@ -27,7 +30,9 @@ object WebmAlphaExporter {
     chart: FnfChart,
     events: List<ModchartEvent>,
     settings: ExportSettings,
-    noteskin: com.example.model.CustomNoteskin? = null,
+    noteskin: CustomNoteskin? = null,
+    customSplash: CustomSplash? = null,
+    customHud: CustomHudConfig = CustomHudConfig(),
     onProgress: (Float, String) -> Unit,
   ) = withContext(Dispatchers.Default) {
     val width = settings.resolution.width
@@ -52,6 +57,8 @@ object WebmAlphaExporter {
       events = events,
       settings = settings,
       noteskin = noteskin,
+      customSplash = customSplash,
+      customHud = customHud,
       argbPixels = argbPixels,
       onPassProgress = { p ->
         onProgress(0.02f + p * 0.45f, "Encoding RGB pass ${(p * 100).toInt()}%")
@@ -71,6 +78,8 @@ object WebmAlphaExporter {
       events = events,
       settings = settings,
       noteskin = noteskin,
+      customSplash = customSplash,
+      customHud = customHud,
       argbPixels = argbPixels,
       onPassProgress = { p ->
         onProgress(0.48f + p * 0.45f, "Encoding Alpha pass ${(p * 100).toInt()}%")
@@ -106,7 +115,9 @@ object WebmAlphaExporter {
     chart: FnfChart,
     events: List<ModchartEvent>,
     settings: ExportSettings,
-    noteskin: com.example.model.CustomNoteskin?,
+    noteskin: CustomNoteskin?,
+    customSplash: CustomSplash?,
+    customHud: CustomHudConfig,
     argbPixels: IntArray,
     onPassProgress: (Float) -> Unit,
   ): List<EncodedVp8Frame> {
@@ -147,6 +158,8 @@ object WebmAlphaExporter {
           showHealthBar = settings.showHealthBar,
           showSplashes = settings.showSplashes,
           noteskin = noteskin,
+          customSplash = customSplash,
+          customHud = customHud,
         )
         extractYuvFromBitmap(
           bitmap = bmp,

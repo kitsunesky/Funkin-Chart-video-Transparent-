@@ -142,7 +142,9 @@
         showSplashes: opts.showSplashes,
         showOpponent: opts.showOpponent,
         showPlayer: opts.showPlayer,
-        noteskin: opts.noteskin
+        noteskin: opts.noteskin,
+        customSplash: opts.customSplash,
+        customHud: opts.customHud
       });
       var pngBytes = await canvasToPngBytes(canvas);
       var num = String(i).padStart(5, "0");
@@ -211,7 +213,9 @@
         showSplashes: opts.showSplashes,
         showOpponent: opts.showOpponent,
         showPlayer: opts.showPlayer,
-        noteskin: opts.noteskin
+        noteskin: opts.noteskin,
+        customSplash: opts.customSplash,
+        customHud: opts.customHud
       });
       if (opts.onProgress) opts.onProgress(i + 1, totalFrames, "Encoding WebM alpha frame " + (i + 1) + "/" + totalFrames);
       await waitMs(frameStepMs);
