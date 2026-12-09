@@ -1,0 +1,284 @@
+package com.example.model
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlin.math.floor
+
+enum class NoteskinEnginePreset(val label: String) {
+  AUTO("Auto (All Engines)"),
+  PSYCH("Psych / P-Slice"),
+  V_SLICE("V-Slice"),
+  CODENAME("Codename"),
+  KADE("Kade"),
+  FOREVER("Forever"),
+  NIGHTMARE("Nightmare"),
+}
+
+data class SparrowSubTexture(
+  val name: String,
+  val x: Int,
+  val y: Int,
+  val width: Int,
+  val height: Int,
+  val frameX: Int = 0,
+  val frameY: Int = 0,
+  val frameWidth: Int = width,
+  val frameHeight: Int = height,
+  val rotated: Boolean = false,
+)
+
+data class DirectionSpriteSet(
+  val idleReceptor: List<SparrowSubTexture> = emptyList(),
+  val pressReceptor: List<SparrowSubTexture> = emptyList(),
+  val confirmReceptor: List<SparrowSubTexture> = emptyList(),
+  val noteArrow: List<SparrowSubTexture> = emptyList(),
+  val holdPiece: List<SparrowSubTexture> = emptyList(),
+  val holdEnd: List<SparrowSubTexture> = emptyList(),
+)
+
+data class ParsedNoteskinAtlas(
+  val subTextures: List<SparrowSubTexture>,
+  val byDirection: Map<FnfDirection, DirectionSpriteSet>,
+  val imagePathHint: String? = null,
+  val enginePreset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
+) {
+  val detectedNoteCount: Int
+    get() = FnfDirection.entries.count { byDirection[it]?.noteArrow?.isNotEmpty() == true }
+
+  val detectedReceptorCount: Int
+    get() = FnfDirection.entries.count { byDirection[it]?.idleReceptor?.isNotEmpty() == true }
+
+  val detectedConfirmCount: Int
+    get() = FnfDirection.entries.count { byDirection[it]?.confirmReceptor?.isNotEmpty() == true }
+
+  val detectedHoldCount: Int
+    get() = FnfDirection.entries.count { byDirection[it]?.holdPiece?.isNotEmpty() == true }
+
+  val hasMinimumSprites: Boolean
+    get() = detectedNoteCount > 0 || detectedReceptorCount > 0
+}
+
+data class CustomNoteskin(
+  val sheetName: String? = null,
+  val xmlName: String? = null,
+  val rawXml: String? = null,
+  val enginePreset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
+  val bitmap: Bitmap? = null,
+  val imageBitmap: ImageBitmap? = null,
+  val atlas: ParsedNoteskinAtlas? = null,
+  val enabled: Boolean = true,
+) {
+  val isReady: Boolean
+    get() = enabled && bitmap != null && imageBitmap != null && atlas != null && atlas.hasMinimumSprites
+
+  fun spriteSetFor(direction: FnfDirection): DirectionSpriteSet? = atlas?.byDirection?.get(direction)
+
+  fun frameAt(frames: List<SparrowSubTexture>, timeMs: Double, fps: Float = 24f): SparrowSubTexture? {
+    if (frames.isEmpty()) return null
+    if (frames.size == 1) return frames[0]
+    val idx = floor((timeMs / 1000.0) * fps).toInt().mod(frames.size)
+    return frames[idx]
+  }
+
+  companion object {
+    fun createWithBitmap(
+      sheetName: String,
+      bitmap: Bitmap,
+      existing: CustomNoteskin,
+    ): CustomNoteskin =
+      existing.copy(
+        sheetName = sheetName,
+        bitmap = bitmap,
+        imageBitmap = bitmap.asImageBitmap(),
+        enabled = true,
+      )
+  }
+}
+
+object SparrowXmlParser {
+
+  private val tagRegex = Regex("<SubTexture\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
+  private val atlasRegex = Regex("<TextureAtlas\\b([^>]*)>", RegexOption.IGNORE_CASE)
+  private val attrRegex = Regex("([A-Za-z0-9_:-]+)\\s*=\\s*\"([^\"]*)\"")
+
+  fun parse(
+    rawXml: String,
+    preset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
+  ): Result<ParsedNoteskinAtlas> = runCatching {
+    val cleaned = rawXml.trim().removePrefix("\uFEFF")
+    val atlasMatch = atlasRegex.find(cleaned)
+      ?: error("Missing <TextureAtlas> root tag in Sparrow XML.")
+
+    val atlasAttrs = parseAttributes(atlasMatch.groupValues[1])
+    val imagePathHint = atlasAttrs["imagePath"]
+
+    val subTextures = mutableListOf<SparrowSubTexture>()
+    for (match in tagRegex.findAll(cleaned)) {
+      val attrs = parseAttributes(match.groupValues[1])
+      val name = attrs["name"] ?: continue
+      val x = attrs["x"]?.toIntOrNull() ?: continue
+      val y = attrs["y"]?.toIntOrNull() ?: continue
+      val w = attrs["width"]?.toIntOrNull() ?: continue
+      val h = attrs["height"]?.toIntOrNull() ?: continue
+      if (w <= 0 || h <= 0) continue
+
+      val frameX = attrs["frameX"]?.toIntOrNull() ?: 0
+      val frameY = attrs["frameY"]?.toIntOrNull() ?: 0
+      val frameW = attrs["frameWidth"]?.toIntOrNull() ?: w
+      val frameH = attrs["frameHeight"]?.toIntOrNull() ?: h
+      val rotated = attrs["rotated"].equals("true", ignoreCase = true)
+
+      subTextures.add(
+        SparrowSubTexture(
+          name = name,
+          x = x,
+          y = y,
+          width = w,
+          height = h,
+          frameX = frameX,
+          frameY = frameY,
+          frameWidth = frameW.coerceAtLeast(1),
+          frameHeight = frameH.coerceAtLeast(1),
+          rotated = rotated,
+        )
+      )
+    }
+
+    if (subTextures.isEmpty()) {
+      error("No <SubTexture> entries found in Sparrow XML.")
+    }
+
+    val grouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    val normalizedGrouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    for (st in subTextures) {
+      val prefix = st.name.replace(Regex("\\d+$"), "").trim().lowercase()
+      grouped.getOrPut(prefix) { mutableListOf() }.add(st)
+
+      val norm = prefix.replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ").trim()
+      normalizedGrouped.getOrPut(norm) { mutableListOf() }.add(st)
+    }
+    grouped.values.forEach { list -> list.sortBy { it.name } }
+    normalizedGrouped.values.forEach { list -> list.sortBy { it.name } }
+
+    val byDirection = FnfDirection.entries.associateWith { dir ->
+      resolveDirectionSet(dir, preset, grouped, normalizedGrouped)
+    }
+
+    ParsedNoteskinAtlas(
+      subTextures = subTextures,
+      byDirection = byDirection,
+      imagePathHint = imagePathHint,
+      enginePreset = preset,
+    )
+  }
+
+  private fun parseAttributes(raw: String): Map<String, String> {
+    val map = HashMap<String, String>()
+    for (m in attrRegex.findAll(raw)) {
+      map[m.groupValues[1]] = m.groupValues[2]
+    }
+    return map
+  }
+
+  private fun findAnim(
+    grouped: Map<String, List<SparrowSubTexture>>,
+    normalizedGrouped: Map<String, List<SparrowSubTexture>>,
+    candidates: List<String>,
+  ): List<SparrowSubTexture> {
+    for (c in candidates) {
+      val key = c.lowercase()
+      grouped[key]?.let { if (it.isNotEmpty()) return it }
+      normalizedGrouped[key]?.let { if (it.isNotEmpty()) return it }
+    }
+    for (c in candidates) {
+      val key = c.lowercase()
+      val hit = normalizedGrouped.entries.firstOrNull { (k, v) -> k.contains(key) && v.isNotEmpty() }
+      if (hit != null) return hit.value
+    }
+    return emptyList()
+  }
+
+  private fun resolveDirectionSet(
+    dir: FnfDirection,
+    preset: NoteskinEnginePreset,
+    grouped: Map<String, List<SparrowSubTexture>>,
+    normalizedGrouped: Map<String, List<SparrowSubTexture>>,
+  ): DirectionSpriteSet {
+    val dirName = dir.name.lowercase() // left, down, up, right
+    val colorName = when (dir) {
+      FnfDirection.LEFT -> "purple"
+      FnfDirection.DOWN -> "blue"
+      FnfDirection.UP -> "green"
+      FnfDirection.RIGHT -> "red"
+    }
+
+    val foreverIdle = listOf("static $dirName", "$dirName static", "receptor $dirName", "strum $dirName")
+    val vSliceIdle = listOf("static$dirName", "arrow$dirName", "static $dirName", "receptor$dirName")
+    val stdIdle = listOf("arrow$dirName", "arrow static $dirName", "$dirName static", "static $dirName", "receptor $dirName")
+
+    val idleCandidates = when (preset) {
+      NoteskinEnginePreset.FOREVER -> foreverIdle + stdIdle
+      NoteskinEnginePreset.V_SLICE -> vSliceIdle + stdIdle
+      else -> stdIdle + foreverIdle + vSliceIdle
+    }
+
+    val pressCandidates = listOf(
+      "$dirName press",
+      "press $dirName",
+      "arrow$dirName press",
+      "press$dirName",
+      "$colorName press",
+    )
+
+    val confirmCandidates = listOf(
+      "$dirName confirm",
+      "confirm $dirName",
+      "arrow$dirName confirm",
+      "confirm$dirName",
+      "$colorName confirm",
+    )
+
+    val foreverNote = listOf("note $dirName", "$dirName note", "$colorName", "$colorName alone")
+    val vSliceNote = listOf("note$dirName", "$colorName", "note $dirName", "$dirName note")
+    val stdNote = listOf("$colorName", "$colorName alone", "$dirName note", "note $dirName", "$dirName arrow", "arrow $dirName")
+
+    val noteCandidates = when (preset) {
+      NoteskinEnginePreset.FOREVER -> foreverNote + stdNote
+      NoteskinEnginePreset.V_SLICE -> vSliceNote + stdNote
+      else -> stdNote + foreverNote + vSliceNote
+    }
+
+    val holdPieceCandidates = listOf(
+      "$colorName hold piece",
+      "$dirName hold piece",
+      "$colorName hold",
+      "$dirName hold",
+      "hold piece $dirName",
+      "hold$dirName",
+    )
+
+    val holdEndCandidates = buildList {
+      if (dir == FnfDirection.LEFT) {
+        add("pruple end hold") // Classic base-game FNF typo
+      }
+      add("$colorName hold end")
+      add("$colorName end hold")
+      add("$dirName hold end")
+      add("$dirName end hold")
+      add("hold end $dirName")
+      add("holdend$dirName")
+      add("$dirName tail")
+      add("$colorName tail")
+    }
+
+    return DirectionSpriteSet(
+      idleReceptor = findAnim(grouped, normalizedGrouped, idleCandidates),
+      pressReceptor = findAnim(grouped, normalizedGrouped, pressCandidates),
+      confirmReceptor = findAnim(grouped, normalizedGrouped, confirmCandidates),
+      noteArrow = findAnim(grouped, normalizedGrouped, noteCandidates),
+      holdPiece = findAnim(grouped, normalizedGrouped, holdPieceCandidates),
+      holdEnd = findAnim(grouped, normalizedGrouped, holdEndCandidates),
+    )
+  }
+}

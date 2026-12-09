@@ -1,0 +1,416 @@
+package com.example
+
+import com.example.data.MultiEngineChartCodec
+import com.example.data.PsychJsonCodec
+import com.example.data.SampleFnfCharts
+import com.example.export.EncodedVp8Frame
+import com.example.export.WebmEbmlMuxer
+import com.example.modchart.ModchartEngine
+import com.example.model.FnfDirection
+import com.example.model.FnfEngineFormat
+import com.example.model.ModchartBehavior
+import com.example.model.ModchartEasing
+import com.example.model.ModchartEvent
+import com.example.model.ModchartTarget
+import com.example.model.NoteskinEnginePreset
+import com.example.model.SparrowXmlParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+class FunkinChartEngineTest {
+
+  @Test
+  fun `psych json parser handles mustHitSection lane mapping and note types`() {
+    val sampleJson = """
+      {
+        "song": {
+          "song": "DadBattle",
+          "bpm": 180,
+          "speed": 2.8,
+          "needsVoices": true,
+          "player1": "bf",
+          "player2": "dad",
+          "notes": [
+            {
+              "sectionNotes": [
+                [0, 0, 0, ""],
+                [333.3, 4, 250, "Alt Animation"],
+                [500, -1, 0, "Change Character"]
+              ],
+              "sectionBeats": 4,
+              "lengthInSteps": 16,
+              "mustHitSection": true,
+              "changeBPM": false,
+              "bpm": 180
+            },
+            {
+              "sectionNotes": [
+                [1333.3, 1, 0, "Hurt Note"]
+              ],
+              "sectionBeats": 4,
+              "mustHitSection": false
+            }
+          ]
+        }
+      }
+    """.trimIndent()
+
+    val parsed = PsychJsonCodec.parseChart(sampleJson).getOrThrow()
+    assertEquals(FnfEngineFormat.PSYCH, parsed.sourceEngine)
+    assertEquals("DadBattle", parsed.songName)
+    assertEquals(180f, parsed.bpm, 0.01f)
+    assertEquals(2, parsed.sections.size)
+
+    // Section 0 mustHit=true -> noteData 0 maps to Player lane 4; noteData 4 maps to Opp lane 0; -1 ignored
+    val sec0Notes = parsed.sections[0].notes
+    assertEquals(2, sec0Notes.size)
+    assertEquals(4, sec0Notes[0].lane)
+    assertEquals(0, sec0Notes[1].lane)
+    assertEquals("Alt Animation", sec0Notes[1].noteType)
+
+    // Section 1 mustHit=false -> noteData 1 maps to Opp lane 1
+    val sec1Notes = parsed.sections[1].notes
+    assertEquals(1, sec1Notes.size)
+    assertEquals(1, sec1Notes[0].lane)
+    assertEquals("Hurt Note", sec1Notes[0].noteType)
+
+    // Round-trip export preserves structure
+    val exported = PsychJsonCodec.exportChartJson(parsed)
+    val reparsed = PsychJsonCodec.parseChart(exported).getOrThrow()
+    assertEquals(parsed.songName, reparsed.songName)
+    assertEquals(2, reparsed.sections[0].notes.size)
+    assertEquals(4, reparsed.sections[0].notes[0].lane)
+  }
+
+  @Test
+  fun `v-slice chart and metadata codec parses difficulties and round-trips`() {
+    val vsliceMetaJson = """
+      {
+        "version": "2.2.4",
+        "songName": "Bopeebo",
+        "playData": {
+          "difficulties": ["easy", "normal", "hard"],
+          "characters": {
+            "player": "bf",
+            "girlfriend": "gf",
+            "opponent": "dad"
+          },
+          "stage": "mainStage"
+        },
+        "timeChanges": [
+          { "t": 0, "bpm": 100 }
+        ]
+      }
+    """.trimIndent()
+
+    val vsliceChartJson = """
+      {
+        "version": "2.0.0",
+        "scrollSpeed": {
+          "normal": 1.6,
+          "hard": 2.2
+        },
+        "notes": {
+          "normal": [
+            { "t": 1200, "d": 4, "l": 0 }
+          ],
+          "hard": [
+            { "t": 0, "d": 0, "l": 150, "k": "hey" },
+            { "t": 600, "d": 5, "l": 0 }
+          ]
+        }
+      }
+    """.trimIndent()
+
+    val meta = MultiEngineChartCodec.parseVSliceMetadata(vsliceMetaJson).getOrThrow()
+    assertEquals("Bopeebo", meta.songName)
+    assertEquals(100f, meta.bpm, 0.01f)
+    assertEquals("mainStage", meta.stage)
+
+    val hardChart = MultiEngineChartCodec.parseChart(vsliceChartJson, preferredDifficulty = "hard", vSliceMetadata = meta).getOrThrow()
+    assertEquals(FnfEngineFormat.V_SLICE, hardChart.sourceEngine)
+    assertEquals("Bopeebo", hardChart.songName)
+    assertEquals(100f, hardChart.bpm, 0.01f)
+    assertEquals(2.2f, hardChart.speed, 0.01f)
+    assertEquals("hard", hardChart.activeDifficulty)
+    assertEquals(listOf("normal", "hard"), hardChart.availableDifficulties)
+
+    val hardNotes = hardChart.allNotesSorted()
+    assertEquals(2, hardNotes.size)
+    // V-Slice d=0 -> player lane 4; d=5 -> opponent lane 1
+    assertEquals(4, hardNotes[0].lane)
+    assertEquals(150.0, hardNotes[0].sustainLengthMs, 0.01)
+    assertEquals("hey", hardNotes[0].noteType)
+    assertEquals(1, hardNotes[1].lane)
+
+    val normalChart = MultiEngineChartCodec.parseChart(vsliceChartJson, preferredDifficulty = "normal", vSliceMetadata = meta).getOrThrow()
+    assertEquals(1.6f, normalChart.speed, 0.01f)
+    assertEquals(1, normalChart.allNotesSorted().single().lane.let { if (it == 0) 1 else 0 })
+
+    // Export V-Slice chart + metadata and re-parse
+    val exportedChart = MultiEngineChartCodec.exportChart(hardChart, FnfEngineFormat.V_SLICE)
+    val exportedMeta = MultiEngineChartCodec.exportVSliceMetadataJson(hardChart)
+    val reparsedMeta = MultiEngineChartCodec.parseVSliceMetadata(exportedMeta).getOrThrow()
+    val reparsedChart = MultiEngineChartCodec.parseChart(exportedChart, vSliceMetadata = reparsedMeta).getOrThrow()
+    assertEquals("Bopeebo", reparsedChart.songName)
+    assertEquals(2, reparsedChart.allNotesSorted().size)
+    assertEquals(4, reparsedChart.allNotesSorted()[0].lane)
+  }
+
+  @Test
+  fun `codename engine chart parser and exporter map strumLines and noteTypes`() {
+    val codenameJson = """
+      {
+        "codenameChart": true,
+        "song": "Blammed",
+        "bpm": 165,
+        "scrollSpeed": 2.9,
+        "stage": "philly",
+        "noteTypes": ["Hurt Note", "Alt Animation"],
+        "strumLines": [
+          {
+            "type": 0,
+            "position": "opponent",
+            "characters": ["pico"],
+            "notes": [
+              { "time": 363.6, "id": 2, "sLen": 180, "type": 1 }
+            ]
+          },
+          {
+            "type": 1,
+            "position": "boyfriend",
+            "characters": ["bf"],
+            "notes": [
+              { "time": 727.2, "id": 3, "sLen": 0, "type": 2 }
+            ]
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val chart = MultiEngineChartCodec.parseChart(codenameJson).getOrThrow()
+    assertEquals(FnfEngineFormat.CODENAME, chart.sourceEngine)
+    assertEquals("Blammed", chart.songName)
+    assertEquals(165f, chart.bpm, 0.01f)
+    assertEquals("pico", chart.player2)
+    assertEquals("bf", chart.player1)
+    assertEquals("philly", chart.stage)
+
+    val notes = chart.allNotesSorted()
+    assertEquals(2, notes.size)
+    assertEquals(2, notes[0].lane) // Opp UP
+    assertEquals("Hurt Note", notes[0].noteType)
+    assertEquals(7, notes[1].lane) // BF RIGHT
+    assertEquals("Alt Animation", notes[1].noteType)
+
+    val exported = MultiEngineChartCodec.exportChart(chart, FnfEngineFormat.CODENAME)
+    val reparsed = MultiEngineChartCodec.parseChart(exported).getOrThrow()
+    assertEquals(FnfEngineFormat.CODENAME, reparsed.sourceEngine)
+    assertEquals("Hurt Note", reparsed.allNotesSorted()[0].noteType)
+    assertEquals(7, reparsed.allNotesSorted()[1].lane)
+  }
+
+  @Test
+  fun `kade, forever, p-slice, and nightmare formats are detected and round-tripped`() {
+    val kadeJson = """
+      {
+        "song": {
+          "song": "Ballistic",
+          "bpm": 210,
+          "speed": 3.2,
+          "chartVersion": "KE1.8",
+          "validScore": true,
+          "player1": "bf",
+          "player2": "whitty",
+          "notes": [
+            {
+              "lengthInSteps": 16,
+              "mustHitSection": false,
+              "sectionNotes": [[0, 2, 0, 2]]
+            }
+          ]
+        }
+      }
+    """.trimIndent()
+    val kade = MultiEngineChartCodec.parseChart(kadeJson).getOrThrow()
+    assertEquals(FnfEngineFormat.KADE, kade.sourceEngine)
+    assertEquals("Hurt Note", kade.allNotesSorted().single().noteType)
+
+    val foreverJson = """
+      {
+        "song": {
+          "song": "Milf",
+          "bpm": 180,
+          "speed": 2.6,
+          "assetModifier": "base",
+          "player1": "bf-car",
+          "player2": "mom-car",
+          "notes": [
+            {
+              "sectionBeats": 4,
+              "mustHitSection": true,
+              "sectionNotes": [[500, 1, 100]]
+            }
+          ]
+        }
+      }
+    """.trimIndent()
+    val forever = MultiEngineChartCodec.parseChart(foreverJson).getOrThrow()
+    assertEquals(FnfEngineFormat.FOREVER, forever.sourceEngine)
+    assertEquals(5, forever.allNotesSorted().single().lane)
+
+    val pSliceExport = MultiEngineChartCodec.exportChart(forever, FnfEngineFormat.P_SLICE)
+    val pSliceParsed = MultiEngineChartCodec.parseChart(pSliceExport).getOrThrow()
+    assertEquals(FnfEngineFormat.P_SLICE, pSliceParsed.sourceEngine)
+
+    val nightmareExport = MultiEngineChartCodec.exportChart(forever, FnfEngineFormat.NIGHTMARE)
+    val nightmareParsed = MultiEngineChartCodec.parseChart(nightmareExport).getOrThrow()
+    assertEquals(FnfEngineFormat.NIGHTMARE, nightmareParsed.sourceEngine)
+  }
+
+  @Test
+  fun `modchart engine evaluates tween hold, alpha, angle, and scale`() {
+    val events = listOf(
+      ModchartEvent(
+        name = "Spin Fade",
+        target = ModchartTarget.PLAYER,
+        startStep = 0f,
+        endStep = 10f,
+        easing = ModchartEasing.LINEAR,
+        behavior = ModchartBehavior.TWEEN_HOLD,
+        offsetX = 100f,
+        angleDeg = 180f,
+        scaleX = 1.5f,
+        alpha = 0.5f,
+      )
+    )
+
+    // Opponent lane 1 should remain untouched
+    val opp = ModchartEngine.evaluateLaneTransform(lane = 1, timeMs = 500.0, currentStep = 5.0, events = events)
+    assertEquals(0f, opp.offsetX, 0.01f)
+    assertEquals(1f, opp.alpha, 0.01f)
+
+    // Player lane 4 at midpoint step 5.0 -> 50% interpolation
+    val bfMid = ModchartEngine.evaluateLaneTransform(lane = 4, timeMs = 500.0, currentStep = 5.0, events = events)
+    assertEquals(50f, bfMid.offsetX, 0.01f)
+    assertEquals(90f, bfMid.angleDeg, 0.01f)
+    assertEquals(1.25f, bfMid.scaleX, 0.01f)
+    assertEquals(0.75f, bfMid.alpha, 0.01f)
+
+    // Player lane 4 after endStep holds final state
+    val bfEnd = ModchartEngine.evaluateLaneTransform(lane = 4, timeMs = 2000.0, currentStep = 20.0, events = events)
+    assertEquals(100f, bfEnd.offsetX, 0.01f)
+    assertEquals(180f, bfEnd.angleDeg, 0.01f)
+    assertEquals(0.5f, bfEnd.alpha, 0.01f)
+  }
+
+  @Test
+  fun `webm ebml muxer writes valid header, alpha mode, and block additions`() {
+    val tmp = File.createTempFile("test_alpha_", ".webm")
+    try {
+      val out = ByteArrayOutputStream()
+      val colorFrames = listOf(
+        EncodedVp8Frame(byteArrayOf(0x10, 0x20, 0x30), ptsMs = 0L, isKeyFrame = true),
+        EncodedVp8Frame(byteArrayOf(0x11, 0x21, 0x31), ptsMs = 33L, isKeyFrame = false),
+      )
+      val alphaFrames = listOf(
+        EncodedVp8Frame(byteArrayOf(0x55, 0x66), ptsMs = 0L, isKeyFrame = true),
+        EncodedVp8Frame(byteArrayOf(0x57, 0x68), ptsMs = 33L, isKeyFrame = false),
+      )
+      WebmEbmlMuxer.muxVp8AlphaWebm(
+        tempFile = tmp,
+        outputStream = out,
+        width = 1280,
+        height = 720,
+        durationMs = 66.0,
+        colorFrames = colorFrames,
+        alphaFrames = alphaFrames,
+      )
+
+      val bytes = out.toByteArray()
+      // EBML Magic Header: 1A 45 DF A3
+      assertEquals(0x1A.toByte(), bytes[0])
+      assertEquals(0x45.toByte(), bytes[1])
+      assertEquals(0xDF.toByte(), bytes[2])
+      assertEquals(0xA3.toByte(), bytes[3])
+
+      val asLatin = String(bytes, Charsets.ISO_8859_1)
+      assertTrue(asLatin.contains("webm"))
+      assertTrue(asLatin.contains("V_VP8"))
+      // Verify AlphaMode element ID (0x53 0xC0) and BlockAdditions ID (0x75 0xA1)
+      assertTrue(containsSequence(bytes, byteArrayOf(0x53, 0xC0.toByte())))
+      assertTrue(containsSequence(bytes, byteArrayOf(0x75, 0xA1.toByte())))
+    } finally {
+      tmp.delete()
+    }
+  }
+
+  @Test
+  fun `lua modchart exporter generates psych lua callbacks`() {
+    val bundle = SampleFnfCharts.starterBundles().first()
+    val lua = PsychJsonCodec.exportPsychLuaModchart(bundle.chart, bundle.modchartEvents)
+    assertTrue(lua.contains("function onSongStart()"))
+    assertTrue(lua.contains("function onStepHit()"))
+    assertTrue(lua.contains("strumLineNotes"))
+  }
+
+  @Test
+  fun `sparrow xml parser resolves psych, forever, v-slice, and underscore tags`() {
+    val xml = """
+      <?xml version="1.0" encoding="utf-8"?>
+      <TextureAtlas imagePath="NOTE_assets.png">
+        <SubTexture name="arrowLEFT0000" x="0" y="0" width="154" height="157"/>
+        <SubTexture name="purple0000" x="154" y="0" width="154" height="157" rotated="true" frameX="-2" frameY="-4" frameWidth="160" frameHeight="162"/>
+        <SubTexture name="left confirm0000" x="0" y="160" width="220" height="220"/>
+        <SubTexture name="left confirm0001" x="220" y="160" width="220" height="220"/>
+        <SubTexture name="purple hold piece0000" x="0" y="400" width="50" height="44"/>
+        <SubTexture name="pruple end hold0000" x="50" y="400" width="50" height="64"/>
+        <SubTexture name="static_down0000" x="100" y="400" width="157" height="154"/>
+        <SubTexture name="note_down0000" x="260" y="400" width="157" height="154"/>
+      </TextureAtlas>
+    """.trimIndent()
+
+    val atlas = SparrowXmlParser.parse(xml).getOrThrow()
+    assertEquals("NOTE_assets.png", atlas.imagePathHint)
+    assertEquals(8, atlas.subTextures.size)
+
+    val left = atlas.byDirection[FnfDirection.LEFT]!!
+    assertEquals(1, left.idleReceptor.size)
+    assertEquals(2, left.confirmReceptor.size)
+    assertEquals(1, left.noteArrow.size)
+    assertTrue(left.noteArrow[0].rotated)
+    assertEquals(-2, left.noteArrow[0].frameX)
+    assertEquals(160, left.noteArrow[0].frameWidth)
+    assertEquals(1, left.holdPiece.size)
+    assertEquals(1, left.holdEnd.size)
+
+    // Forever / Codename / V-Slice underscore prefixes
+    val down = atlas.byDirection[FnfDirection.DOWN]!!
+    assertEquals(1, down.idleReceptor.size)
+    assertEquals(1, down.noteArrow.size)
+
+    val foreverXml = """
+      <TextureAtlas imagePath="NOTE_assets.png">
+        <SubTexture name="static up0000" x="0" y="0" width="150" height="150"/>
+        <SubTexture name="note up0000" x="150" y="0" width="150" height="150"/>
+      </TextureAtlas>
+    """.trimIndent()
+    val foreverAtlas = SparrowXmlParser.parse(foreverXml, NoteskinEnginePreset.FOREVER).getOrThrow()
+    val up = foreverAtlas.byDirection[FnfDirection.UP]!!
+    assertEquals(1, up.idleReceptor.size)
+    assertEquals(1, up.noteArrow.size)
+  }
+
+  private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {
+    outer@ for (i in 0..(haystack.size - needle.size)) {
+      for (j in needle.indices) {
+        if (haystack[i + j] != needle[j]) continue@outer
+      }
+      return true
+    }
+    return false
+  }
+}

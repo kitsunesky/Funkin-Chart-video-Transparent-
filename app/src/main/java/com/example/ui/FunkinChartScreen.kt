@@ -1,0 +1,664 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.ChartWorkspaceTab
+import com.example.model.ExportFormat
+import com.example.model.FnfEngineFormat
+import com.example.ui.components.ChartGridPanel
+import com.example.ui.components.ExportPanel
+import com.example.ui.components.FnfStageCanvas
+import com.example.ui.components.ModchartPanel
+import com.example.ui.components.NoteskinPanel
+import com.example.ui.components.SectionPanel
+import com.example.ui.components.SongPanel
+import com.example.ui.theme.FnfBackground
+import com.example.ui.theme.FnfBorder
+import com.example.ui.theme.FnfCyan
+import com.example.ui.theme.FnfMagenta
+import com.example.ui.theme.FnfPanelElevated
+import com.example.ui.theme.FnfSurface
+import com.example.ui.theme.FnfTextMuted
+import com.example.ui.theme.FnfTextPrimary
+import com.example.ui.theme.FnfYellow
+import com.example.viewmodel.ChartEditorViewModel
+import com.example.viewmodel.EditorUiState
+import java.util.Locale
+import kotlin.math.floor
+
+@Composable
+fun FunkinChartScreen(
+  viewModel: ChartEditorViewModel,
+  modifier: Modifier = Modifier,
+) {
+  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val snackbarHostState = remember { SnackbarHostState() }
+  var pendingZipAfterWebm by remember { mutableStateOf(false) }
+
+  LaunchedEffect(state.statusMessage) {
+    val msg = state.statusMessage
+    if (msg != null) {
+      snackbarHostState.showSnackbar(msg)
+      viewModel.clearStatusMessage()
+    }
+  }
+
+  val jsonImportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.importPsychJson(it) } },
+  )
+
+  val audioImportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadAudioUri(it) } },
+  )
+
+  val noteskinPngLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadNoteskinSpritesheet(it) } },
+  )
+
+  val noteskinXmlLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadNoteskinXml(it) } },
+  )
+
+  val zipCreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/zip"),
+    onResult = { uri: Uri? ->
+      pendingZipAfterWebm = false
+      uri?.let { viewModel.exportPngZipToUri(it) }
+    },
+  )
+
+  val webmCreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("video/webm"),
+    onResult = { uri: Uri? ->
+      if (uri != null) {
+        val chainZip = pendingZipAfterWebm
+        pendingZipAfterWebm = false
+        viewModel.exportWebmToUri(uri) {
+          if (chainZip) {
+            val safeName = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+            zipCreateLauncher.launch("${safeName}_frames.zip")
+          }
+        }
+      } else {
+        pendingZipAfterWebm = false
+      }
+    },
+  )
+
+  val jsonExportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+    onResult = { uri: Uri? -> uri?.let { viewModel.exportPsychJsonToUri(it) } },
+  )
+
+  val vsliceMetaImportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.importVSliceMetadata(it) } },
+  )
+
+  val vsliceMetaExportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+    onResult = { uri: Uri? -> uri?.let { viewModel.exportVSliceMetadataToUri(it) } },
+  )
+
+  val luaExportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("text/plain"),
+    onResult = { uri: Uri? -> uri?.let { viewModel.exportPsychLuaToUri(it) } },
+  )
+
+  fun launchTransparentDownload() {
+    val safeName = state.chart.songName.lowercase(Locale.US)
+      .replace(Regex("[^a-z0-9]+"), "_")
+      .trim('_')
+      .ifBlank { "fnf_chart" }
+    when (state.exportFormat) {
+      ExportFormat.WEBM_ALPHA -> {
+        pendingZipAfterWebm = false
+        webmCreateLauncher.launch("${safeName}_alpha.webm")
+      }
+      ExportFormat.PNG_ZIP -> {
+        pendingZipAfterWebm = false
+        zipCreateLauncher.launch("${safeName}_frames.zip")
+      }
+      ExportFormat.BOTH -> {
+        pendingZipAfterWebm = true
+        webmCreateLauncher.launch("${safeName}_alpha.webm")
+      }
+    }
+  }
+
+  Scaffold(
+    modifier = modifier
+      .fillMaxSize()
+      .background(FnfBackground),
+    containerColor = FnfBackground,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+        .statusBarsPadding()
+        .navigationBarsPadding(),
+    ) {
+      // Classic 2021 FNF Top Header Bar
+      TopEditorBar(
+        songName = state.chart.songName,
+        bpm = state.chart.bpm,
+        engineLabel = state.chart.sourceEngine.shortLabel,
+        onImportJson = {
+          jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        },
+        onOpenExport = { viewModel.selectTab(ChartWorkspaceTab.EXPORT) },
+      )
+
+      // Adaptive Body: Side-by-side on wide/tablet screens, stacked on phones
+      BoxWithConstraints(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .padding(horizontal = 8.dp, vertical = 6.dp),
+      ) {
+        val isWide = maxWidth >= 720.dp
+
+        if (isWide) {
+          Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Column(
+              modifier = Modifier
+                .weight(0.48f)
+                .fillMaxHeight(),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FnfStageCanvas(
+                chart = state.chart,
+                events = state.modchartEvents,
+                currentTimeMs = state.currentTimeMs,
+                downscroll = state.downscroll,
+                showOpponent = state.showOpponent,
+                showPlayer = state.showPlayer,
+                showTransparencyGrid = state.showTransparencyGrid,
+                noteskin = state.customNoteskin,
+                modifier = Modifier.weight(1f),
+              )
+              TransportBar(
+                state = state,
+                onPlayPause = viewModel::togglePlayPause,
+                onStop = viewModel::stopPlayback,
+                onSeek = viewModel::seekToMs,
+                onToggleDownscroll = { viewModel.toggleDownscroll(!state.downscroll) },
+                onToggleAlphaGrid = viewModel::toggleTransparencyGrid,
+              )
+            }
+
+            WorkspacePane(
+              state = state,
+              viewModel = viewModel,
+              onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
+              onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onDownloadVideo = ::launchTransparentDownload,
+              onExportJson = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                val suffix = if (state.exportTargetEngine == FnfEngineFormat.V_SLICE) "-chart.json" else ".json"
+                jsonExportLauncher.launch("${safe}$suffix")
+              },
+              onExportVSliceMeta = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                vsliceMetaExportLauncher.launch("${safe}-metadata.json")
+              },
+              onExportLua = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                luaExportLauncher.launch("${safe}_modchart.lua")
+              },
+              modifier = Modifier
+                .weight(0.52f)
+                .fillMaxHeight(),
+            )
+          }
+        } else {
+          Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FnfStageCanvas(
+              chart = state.chart,
+              events = state.modchartEvents,
+              currentTimeMs = state.currentTimeMs,
+              downscroll = state.downscroll,
+              showOpponent = state.showOpponent,
+              showPlayer = state.showPlayer,
+              showTransparencyGrid = state.showTransparencyGrid,
+              noteskin = state.customNoteskin,
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp),
+            )
+
+            TransportBar(
+              state = state,
+              onPlayPause = viewModel::togglePlayPause,
+              onStop = viewModel::stopPlayback,
+              onSeek = viewModel::seekToMs,
+              onToggleDownscroll = { viewModel.toggleDownscroll(!state.downscroll) },
+              onToggleAlphaGrid = viewModel::toggleTransparencyGrid,
+            )
+
+            WorkspacePane(
+              state = state,
+              viewModel = viewModel,
+              onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
+              onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onDownloadVideo = ::launchTransparentDownload,
+              onExportJson = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                val suffix = if (state.exportTargetEngine == FnfEngineFormat.V_SLICE) "-chart.json" else ".json"
+                jsonExportLauncher.launch("${safe}$suffix")
+              },
+              onExportVSliceMeta = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                vsliceMetaExportLauncher.launch("${safe}-metadata.json")
+              },
+              onExportLua = {
+                val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
+                luaExportLauncher.launch("${safe}_modchart.lua")
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TopEditorBar(
+  songName: String,
+  bpm: Float,
+  engineLabel: String,
+  onImportJson: () -> Unit,
+  onOpenExport: () -> Unit,
+) {
+  Surface(
+    color = FnfSurface,
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, FnfBorder),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "FUNKINCHART 2021",
+          style = MaterialTheme.typography.titleMedium,
+          color = FnfMagenta,
+        )
+        Text(
+          text = "${songName.uppercase()} | ${bpm.toInt()} BPM | ${engineLabel.uppercase()}",
+          style = MaterialTheme.typography.labelSmall,
+          color = FnfCyan,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(
+          onClick = onImportJson,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("import_psych_json_button"),
+        ) {
+          Icon(Icons.Default.FileOpen, contentDescription = "Import Psych JSON", modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Import .json", style = MaterialTheme.typography.labelMedium)
+        }
+        Button(
+          onClick = onOpenExport,
+          colors = ButtonDefaults.buttonColors(containerColor = FnfMagenta),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("top_export_button"),
+        ) {
+          Icon(Icons.Default.Download, contentDescription = "Open Export", modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Export", style = MaterialTheme.typography.labelMedium)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TransportBar(
+  state: EditorUiState,
+  onPlayPause: () -> Unit,
+  onStop: () -> Unit,
+  onSeek: (Double) -> Unit,
+  onToggleDownscroll: () -> Unit,
+  onToggleAlphaGrid: () -> Unit,
+) {
+  val totalMs = state.chart.totalDurationMs().coerceAtLeast(1000.0)
+  val curStep = floor(state.chart.timeToStep(state.currentTimeMs)).toInt().coerceAtLeast(0)
+  val curBeat = curStep / 4
+
+  Surface(
+    color = FnfSurface,
+    shape = RoundedCornerShape(8.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, FnfBorder, RoundedCornerShape(8.dp)),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(
+            onClick = onPlayPause,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("play_pause_button"),
+          ) {
+            Icon(
+              imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+              contentDescription = if (state.isPlaying) "Pause chart" else "Play chart",
+              tint = FnfCyan,
+            )
+          }
+          IconButton(
+            onClick = onStop,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("stop_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Default.Stop,
+              contentDescription = "Stop and rewind",
+              tint = FnfTextPrimary,
+            )
+          }
+          Text(
+            text = String.format(
+              Locale.US,
+              "ST %03d | BT %02d | %.1fs",
+              curStep,
+              curBeat,
+              state.currentTimeMs / 1000.0,
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = FnfYellow,
+          )
+        }
+
+        Row(
+          modifier = Modifier.horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          FilterChip(
+            selected = state.downscroll,
+            onClick = onToggleDownscroll,
+            label = { Text("Down", style = MaterialTheme.typography.labelSmall) },
+            leadingIcon = {
+              Icon(Icons.Default.SwapVert, contentDescription = null, modifier = Modifier.size(14.dp))
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FnfCyan,
+              selectedLabelColor = FnfBackground,
+            ),
+            modifier = Modifier.testTag("downscroll_chip"),
+          )
+          FilterChip(
+            selected = state.showTransparencyGrid,
+            onClick = onToggleAlphaGrid,
+            label = { Text("Alpha", style = MaterialTheme.typography.labelSmall) },
+            leadingIcon = {
+              Icon(Icons.Default.GridOn, contentDescription = null, modifier = Modifier.size(14.dp))
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FnfMagenta,
+              selectedLabelColor = FnfTextPrimary,
+            ),
+            modifier = Modifier.testTag("alpha_grid_chip"),
+          )
+        }
+      }
+
+      Slider(
+        value = state.currentTimeMs.toFloat().coerceIn(0f, totalMs.toFloat()),
+        onValueChange = { onSeek(it.toDouble()) },
+        valueRange = 0f..totalMs.toFloat(),
+        colors = SliderDefaults.colors(
+          thumbColor = FnfCyan,
+          activeTrackColor = FnfMagenta,
+          inactiveTrackColor = FnfPanelElevated,
+        ),
+        modifier = Modifier.fillMaxWidth().height(26.dp).testTag("playback_scrubber"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun WorkspacePane(
+  state: EditorUiState,
+  viewModel: ChartEditorViewModel,
+  onImportAudio: () -> Unit,
+  onImportVSliceMeta: () -> Unit,
+  onPickNoteskinPng: () -> Unit,
+  onPickNoteskinXml: () -> Unit,
+  onDownloadVideo: () -> Unit,
+  onExportJson: () -> Unit,
+  onExportVSliceMeta: () -> Unit,
+  onExportLua: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier
+      .border(2.dp, FnfBorder, RoundedCornerShape(8.dp))
+      .background(FnfSurface, RoundedCornerShape(8.dp)),
+  ) {
+    val tabs = ChartWorkspaceTab.entries
+    val selectedIdx = tabs.indexOf(state.selectedTab).coerceAtLeast(0)
+
+    TabRow(
+      selectedTabIndex = selectedIdx,
+      containerColor = FnfPanelElevated,
+      contentColor = FnfTextPrimary,
+      indicator = { tabPositions ->
+        TabRowDefaults.SecondaryIndicator(
+          modifier = Modifier.tabIndicatorOffset(tabPositions[selectedIdx]),
+          color = FnfMagenta,
+          height = 3.dp,
+        )
+      },
+    ) {
+      tabs.forEach { tab ->
+        Tab(
+          selected = state.selectedTab == tab,
+          onClick = { viewModel.selectTab(tab) },
+          text = {
+            Text(
+              text = tab.label,
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              color = if (state.selectedTab == tab) FnfCyan else FnfTextMuted,
+            )
+          },
+          modifier = Modifier.testTag("workspace_tab_${tab.name.lowercase()}"),
+        )
+      }
+    }
+
+    when (state.selectedTab) {
+      ChartWorkspaceTab.GRID -> ChartGridPanel(
+        chart = state.chart,
+        selectedSectionIndex = state.selectedSectionIndex,
+        currentTimeMs = state.currentTimeMs,
+        activeNoteType = state.activeNoteType,
+        selectedNoteId = state.selectedNoteId,
+        onSelectSection = viewModel::selectSection,
+        onAddSection = viewModel::addSection,
+        onSelectNoteType = viewModel::selectNoteType,
+        onToggleCellNote = viewModel::toggleCellNote,
+        onAdjustSelectedSustain = viewModel::adjustSelectedSustain,
+        onDeleteSelectedNote = viewModel::deleteSelectedNote,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.MODCHART -> ModchartPanel(
+        events = state.modchartEvents,
+        selectedEventId = state.selectedEventId,
+        currentStep = state.chart.timeToStep(state.currentTimeMs),
+        onSelectEvent = viewModel::selectModchartEvent,
+        onAddBlankEvent = viewModel::addBlankModchartEvent,
+        onAddPreset = viewModel::addModchartPreset,
+        onUpdateEvent = viewModel::updateModchartEvent,
+        onDeleteEvent = viewModel::deleteModchartEvent,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.NOTESKIN -> NoteskinPanel(
+        noteskin = state.customNoteskin,
+        onPickSpritesheet = onPickNoteskinPng,
+        onPickXml = onPickNoteskinXml,
+        onSelectEnginePreset = viewModel::selectNoteskinEnginePreset,
+        onToggleEnabled = viewModel::toggleCustomNoteskinEnabled,
+        onClearNoteskin = viewModel::clearCustomNoteskin,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.SECTION -> SectionPanel(
+        chart = state.chart,
+        selectedSectionIndex = state.selectedSectionIndex,
+        onToggleMustHit = viewModel::toggleMustHitSection,
+        onToggleAltAnim = viewModel::toggleAltAnimSection,
+        onToggleChangeBpm = viewModel::updateSectionBpm,
+        onCopyPreviousSection = viewModel::copyPreviousSection,
+        onSwapSectionSides = viewModel::swapSectionSides,
+        onClearSectionNotes = viewModel::clearSectionNotes,
+        onAddSection = viewModel::addSection,
+        onDeleteSection = viewModel::deleteCurrentSection,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.SONG -> SongPanel(
+        chart = state.chart,
+        audioFileName = state.audioFileName,
+        metronomeEnabled = state.metronomeEnabled,
+        hasVSliceMetadata = state.hasVSliceMetadata,
+        onUpdateSongName = viewModel::updateSongName,
+        onUpdateBpm = viewModel::updateBaseBpm,
+        onUpdateSpeed = viewModel::updateScrollSpeed,
+        onToggleMetronome = viewModel::toggleMetronome,
+        onPickAudio = onImportAudio,
+        onClearAudio = viewModel::clearAudio,
+        onPickVSliceMetadata = onImportVSliceMeta,
+        onSelectVSliceDifficulty = viewModel::switchVSliceDifficulty,
+        onLoadStarterBundle = viewModel::loadStarterBundle,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.EXPORT -> ExportPanel(
+        format = state.exportFormat,
+        resolution = state.exportResolution,
+        fps = state.exportFps,
+        rangeMode = state.exportRangeMode,
+        targetEngine = state.exportTargetEngine,
+        showOpponent = state.showOpponent,
+        showPlayer = state.showPlayer,
+        downscroll = state.downscroll,
+        exportState = state.exportState,
+        onSelectFormat = viewModel::selectExportFormat,
+        onSelectResolution = viewModel::selectExportResolution,
+        onSelectFps = viewModel::selectExportFps,
+        onSelectRangeMode = viewModel::selectExportRangeMode,
+        onSelectTargetEngine = viewModel::selectExportTargetEngine,
+        onToggleOpponent = viewModel::toggleShowOpponent,
+        onTogglePlayer = viewModel::toggleShowPlayer,
+        onToggleDownscroll = viewModel::toggleDownscroll,
+        onDownloadVideo = onDownloadVideo,
+        onCancelExport = viewModel::cancelExport,
+        onExportJson = onExportJson,
+        onExportVSliceMetadata = onExportVSliceMeta,
+        onExportLua = onExportLua,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
