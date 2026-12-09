@@ -121,19 +121,79 @@ data class CustomSplash(
   }
 }
 
+data class CustomRatingPopup(
+  val sheetName: String? = null,
+  val xmlName: String? = null,
+  val rawXml: String? = null,
+  val bitmap: Bitmap? = null,
+  val imageBitmap: ImageBitmap? = null,
+  val sick: List<SparrowSubTexture> = emptyList(),
+  val good: List<SparrowSubTexture> = emptyList(),
+  val bad: List<SparrowSubTexture> = emptyList(),
+  val shit: List<SparrowSubTexture> = emptyList(),
+  val digits: Map<Int, List<SparrowSubTexture>> = emptyMap(),
+  val totalFrames: Int = 0,
+  val enabled: Boolean = true,
+) {
+  val detectedRatingsCount: Int
+    get() = listOf(sick, good, bad, shit).count { it.isNotEmpty() }
+
+  val detectedDigitsCount: Int
+    get() = (0..9).count { digits[it]?.isNotEmpty() == true }
+
+  val isReady: Boolean
+    get() = enabled && bitmap != null && imageBitmap != null && (detectedRatingsCount > 0 || detectedDigitsCount > 0)
+
+  fun frameForRating(label: String, ageMs: Double): SparrowSubTexture? {
+    val key = label.lowercase()
+    val preferred = when {
+      key.contains("sick") || key.contains("ready") -> sick
+      key.contains("good") -> good
+      key.contains("bad") -> bad
+      else -> shit
+    }
+    val frames = preferred.ifEmpty {
+      listOf(sick, good, bad, shit).firstOrNull { it.isNotEmpty() }.orEmpty()
+    }
+    if (frames.isEmpty()) return null
+    val idx = floor((ageMs.coerceAtLeast(0.0) / 1000.0) * 24.0).toInt().mod(frames.size)
+    return frames[idx]
+  }
+
+  fun frameForDigit(digit: Int, ageMs: Double): SparrowSubTexture? {
+    val frames = digits[digit].orEmpty()
+    if (frames.isEmpty()) return null
+    val idx = floor((ageMs.coerceAtLeast(0.0) / 1000.0) * 24.0).toInt().mod(frames.size)
+    return frames[idx]
+  }
+}
+
 data class CustomHudConfig(
   val oppIconName: String? = null,
   val oppIconBitmap: Bitmap? = null,
   val oppIconImageBitmap: ImageBitmap? = null,
+  val oppWinningIconName: String? = null,
+  val oppWinningIconBitmap: Bitmap? = null,
+  val oppWinningIconImageBitmap: ImageBitmap? = null,
+  val oppLosingIconName: String? = null,
+  val oppLosingIconBitmap: Bitmap? = null,
+  val oppLosingIconImageBitmap: ImageBitmap? = null,
   val bfIconName: String? = null,
   val bfIconBitmap: Bitmap? = null,
   val bfIconImageBitmap: ImageBitmap? = null,
+  val bfWinningIconName: String? = null,
+  val bfWinningIconBitmap: Bitmap? = null,
+  val bfWinningIconImageBitmap: ImageBitmap? = null,
+  val bfLosingIconName: String? = null,
+  val bfLosingIconBitmap: Bitmap? = null,
+  val bfLosingIconImageBitmap: ImageBitmap? = null,
   val oppBarColorArgb: Int = 0xFFAF66CE.toInt(),
   val bfBarColorArgb: Int = 0xFF31B0D1.toInt(),
   val showScoreText: Boolean = true,
   val showTimeBar: Boolean = true,
   val showRatingPopup: Boolean = true,
   val customHudTitle: String = "",
+  val customRatingPopup: CustomRatingPopup = CustomRatingPopup(),
 )
 
 object SparrowXmlParser {
@@ -141,6 +201,61 @@ object SparrowXmlParser {
   private val tagRegex = Regex("<SubTexture\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
   private val atlasRegex = Regex("<TextureAtlas\\b([^>]*)>", RegexOption.IGNORE_CASE)
   private val attrRegex = Regex("([A-Za-z0-9_:-]+)\\s*=\\s*\"([^\"]*)\"")
+
+  fun parseRatingPopup(rawXml: String): Result<CustomRatingPopup> = runCatching {
+    val (_, subTextures) = parseRawSubTextures(rawXml)
+    val grouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    val normalizedGrouped = LinkedHashMap<String, MutableList<SparrowSubTexture>>()
+    for (st in subTextures) {
+      val prefix = st.name.replace(Regex("\\d+$"), "").trim().lowercase()
+      grouped.getOrPut(prefix) { mutableListOf() }.add(st)
+      val norm = prefix.replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ").trim()
+      normalizedGrouped.getOrPut(norm) { mutableListOf() }.add(st)
+    }
+    grouped.values.forEach { list -> list.sortBy { it.name } }
+    normalizedGrouped.values.forEach { list -> list.sortBy { it.name } }
+
+    val sick = findAnim(grouped, normalizedGrouped, listOf("sick", "rating sick", "judgement sick", "marvelous"))
+    val good = findAnim(grouped, normalizedGrouped, listOf("good", "rating good", "judgement good"))
+    val bad = findAnim(grouped, normalizedGrouped, listOf("bad", "rating bad", "judgement bad"))
+    val shit = findAnim(grouped, normalizedGrouped, listOf("shit", "rating shit", "judgement shit", "miss", "awful"))
+
+    val digitsMap = LinkedHashMap<Int, List<SparrowSubTexture>>()
+    for (d in 0..9) {
+      val digitMatches = subTextures.filter { st ->
+        val raw = st.name.trim().lowercase()
+        val base = raw
+          .replace(Regex("(?<=\\d)\\d{4}$"), "")
+          .replace(Regex("[_ -]+\\d{4}$"), "")
+          .trim()
+        base == "num$d" ||
+          base == "num $d" ||
+          base == "num_$d" ||
+          base == "num-$d" ||
+          base == "digit$d" ||
+          base == "digit $d" ||
+          base == "digit_$d" ||
+          base == "combo$d" ||
+          base == "combo $d" ||
+          base == "combo_$d" ||
+          base == "$d"
+      }.sortedBy { it.name }
+      if (digitMatches.isNotEmpty()) {
+        digitsMap[d] = digitMatches
+      }
+    }
+
+    CustomRatingPopup(
+      rawXml = rawXml,
+      sick = sick,
+      good = good,
+      bad = bad,
+      shit = shit,
+      digits = digitsMap,
+      totalFrames = subTextures.size,
+      enabled = true,
+    )
+  }
 
   fun parseSplash(rawXml: String): Result<Pair<Map<FnfDirection, List<SparrowSubTexture>>, Int>> = runCatching {
     val (_, subTextures) = parseRawSubTextures(rawXml)

@@ -234,6 +234,100 @@ object ModchartEngine {
           waveAmpY = 26f,
           waveSpeed = 1.6f,
         )
+      "Spiral Vortex" ->
+        ModchartEvent(
+          name = "Spiral Vortex",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 32f,
+          easing = ModchartEasing.SINE_IN_OUT,
+          behavior = ModchartBehavior.ACTIVE_WINDOW,
+          waveAmpX = 48f,
+          waveAmpY = 44f,
+          waveSpeed = 2.4f,
+          angleDeg = 360f,
+        )
+      "ZigZag Snap" ->
+        ModchartEvent(
+          name = "ZigZag Snap",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.BOUNCE_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          offsetX = 72f,
+          offsetY = 36f,
+        )
+      "Opp to BF Side" ->
+        ModchartEvent(
+          name = "Opp to BF Side",
+          target = ModchartTarget.OPPONENT,
+          targetLanes = setOf(0, 1, 2, 3),
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          offsetX = 576f,
+        )
+      "BF to Opp Side" ->
+        ModchartEvent(
+          name = "BF to Opp Side",
+          target = ModchartTarget.PLAYER,
+          targetLanes = setOf(4, 5, 6, 7),
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          offsetX = -576f,
+        )
+      "Upside Flip" ->
+        ModchartEvent(
+          name = "Upside Flip",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.BACK_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          offsetY = 48f,
+          angleDeg = 180f,
+        )
+      "Shrink & Fade" ->
+        ModchartEvent(
+          name = "Shrink & Fade",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.QUAD_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          scaleX = 0.55f,
+          scaleY = 0.55f,
+          noteAlpha = 0.45f,
+        )
+      "Pulse Zoom" ->
+        ModchartEvent(
+          name = "Pulse Zoom",
+          target = ModchartTarget.PLAYER,
+          startStep = safeStart,
+          endStep = safeStart + 8f,
+          easing = ModchartEasing.ELASTIC_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          scaleX = 1.42f,
+          scaleY = 1.42f,
+          noteAlpha = 0.78f,
+        )
+      "Split Spread" ->
+        ModchartEvent(
+          name = "Split Spread",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 24f,
+          easing = ModchartEasing.SINE_IN_OUT,
+          behavior = ModchartBehavior.ACTIVE_WINDOW,
+          waveAmpX = 36f,
+          waveSpeed = 1.1f,
+          offsetY = -20f,
+          scaleX = 0.9f,
+        )
       "Drunk Sway" ->
         ModchartEvent(
           name = "Drunk Sway",
@@ -307,6 +401,20 @@ object ModchartEngine {
           notesVisible = true,
           strumsVisible = true,
         )
+      "Hide BF Notes" ->
+        ModchartEvent(
+          name = "Hide BF Notes",
+          target = ModchartTarget.PLAYER,
+          targetLanes = setOf(4, 5, 6, 7),
+          startStep = safeStart,
+          endStep = safeStart + 1f,
+          easing = ModchartEasing.LINEAR,
+          behavior = ModchartBehavior.STEP_INSTANT,
+          alpha = 1f,
+          noteAlpha = 0f,
+          notesVisible = false,
+          strumsVisible = true,
+        )
       "Fade Notes 35%" ->
         ModchartEvent(
           name = "Fade Notes 35%",
@@ -346,6 +454,24 @@ object ModchartEngine {
           strumsVisible = false,
           notesVisible = true,
         )
+      "Reset All" ->
+        ModchartEvent(
+          name = "Reset All",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 8f,
+          easing = ModchartEasing.QUAD_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          offsetX = 0f,
+          offsetY = 0f,
+          angleDeg = 0f,
+          scaleX = 1f,
+          scaleY = 1f,
+          alpha = 1f,
+          noteAlpha = 1f,
+          notesVisible = true,
+          strumsVisible = true,
+        )
       else ->
         ModchartEvent(
           name = "Bounce Shift",
@@ -360,13 +486,23 @@ object ModchartEngine {
   }
 
   val presetNames = listOf(
-    "Wave Strum",
-    "Drunk Sway",
     "Keyframe Slide",
+    "Reset All",
+    "Opp to BF Side",
+    "BF to Opp Side",
+    "Spiral Vortex",
+    "Upside Flip",
+    "ZigZag Snap",
+    "Shrink & Fade",
+    "Pulse Zoom",
+    "Split Spread",
     "Hide Opp Notes",
     "Show Opp Notes",
+    "Hide BF Notes",
     "Fade Notes 35%",
     "Hide Strums",
+    "Wave Strum",
+    "Drunk Sway",
     "360 Spin Drop",
     "Beat Bounce",
     "Ghost Fade",

@@ -532,22 +532,101 @@ fun FnfStageCanvas(
         val iconY = barY + barH / 2f
         val iconTarget = 44f * unitScale * pulse
 
-        val oppImg = customHud.oppIconImageBitmap
-        if (oppImg != null) {
-          drawHealthIconCompose(oppImg, splitX - 20f * unitScale, iconY, iconTarget, isLosing = hudStats.hp > 1.6f)
+        val oppLosing = hudStats.hp >= 1.6f
+        val oppWinning = hudStats.hp <= 0.4f
+        val bfLosing = hudStats.hp <= 0.4f
+        val bfWinning = hudStats.hp >= 1.6f
+
+        val oppChosen = when {
+          oppWinning && customHud.oppWinningIconImageBitmap != null -> customHud.oppWinningIconImageBitmap to true
+          oppLosing && customHud.oppLosingIconImageBitmap != null -> customHud.oppLosingIconImageBitmap to true
+          else -> customHud.oppIconImageBitmap to false
+        }
+        if (oppChosen.first != null) {
+          drawHealthIconCompose(
+            img = oppChosen.first!!,
+            cx = splitX - 20f * unitScale,
+            cy = iconY,
+            targetSize = iconTarget,
+            isLosing = if (oppChosen.second) false else oppLosing,
+            isWinning = if (oppChosen.second) false else oppWinning,
+            forceSingleFrame = oppChosen.second,
+          )
         } else {
           val iconR = 16f * unitScale * pulse
           drawCircle(color = oppColor, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY))
           drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
         }
 
-        val bfImg = customHud.bfIconImageBitmap
-        if (bfImg != null) {
-          drawHealthIconCompose(bfImg, splitX + 20f * unitScale, iconY, iconTarget, isLosing = hudStats.hp < 0.4f)
+        val bfChosen = when {
+          bfWinning && customHud.bfWinningIconImageBitmap != null -> customHud.bfWinningIconImageBitmap to true
+          bfLosing && customHud.bfLosingIconImageBitmap != null -> customHud.bfLosingIconImageBitmap to true
+          else -> customHud.bfIconImageBitmap to false
+        }
+        if (bfChosen.first != null) {
+          drawHealthIconCompose(
+            img = bfChosen.first!!,
+            cx = splitX + 20f * unitScale,
+            cy = iconY,
+            targetSize = iconTarget,
+            isLosing = if (bfChosen.second) false else bfLosing,
+            isWinning = if (bfChosen.second) false else bfWinning,
+            forceSingleFrame = bfChosen.second,
+          )
         } else {
           val iconR = 16f * unitScale * pulse
           drawCircle(color = bfColor, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY))
           drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        }
+
+        // Custom Rating Popup Spritesheet + Combo Digits in Live Preview
+        val popup = customHud.customRatingPopup
+        if (customHud.showRatingPopup && popup.isReady && hudStats.combo > 0 && hudStats.lastHitAgeMs <= 520.0) {
+          val popupSheet = popup.imageBitmap!!
+          val age = hudStats.lastHitAgeMs
+          val p = (age / 520.0).toFloat().coerceIn(0f, 1f)
+          val popAlpha = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
+          val secT = (age / 1000.0).toFloat()
+          val hopY = (-165f * secT + 310f * secT * secT) * unitScale
+          val popCx = w * 0.56f
+          val popCy = h * 0.44f + hopY
+          val ratingSub = popup.frameForRating(hudStats.ratingLabel, age)
+          if (ratingSub != null) {
+            drawSparrowSpriteCompose(
+              sheet = popupSheet,
+              sub = ratingSub,
+              cx = popCx,
+              cy = popCy,
+              targetSize = 156f * unitScale,
+              angleDeg = 0f,
+              scaleX = 1f,
+              scaleY = 1f,
+              alpha = popAlpha,
+              colorFilter = null,
+            )
+          }
+          if (popup.detectedDigitsCount > 0) {
+            val digitsStr = hudStats.combo.toString().padStart(3, '0')
+            val stepDigit = 34f * unitScale
+            val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
+            digitsStr.forEachIndexed { idx, ch ->
+              val dSub = popup.frameForDigit(ch.digitToInt(), age)
+              if (dSub != null) {
+                drawSparrowSpriteCompose(
+                  sheet = popupSheet,
+                  sub = dSub,
+                  cx = startX + idx * stepDigit,
+                  cy = popCy + 54f * unitScale,
+                  targetSize = 48f * unitScale,
+                  angleDeg = 0f,
+                  scaleX = 1f,
+                  scaleY = 1f,
+                  alpha = popAlpha,
+                  colorFilter = null,
+                )
+              }
+            }
+          }
         }
       }
 
@@ -616,17 +695,29 @@ private fun DrawScope.drawHealthIconCompose(
   cy: Float,
   targetSize: Float,
   isLosing: Boolean,
+  isWinning: Boolean = false,
+  forceSingleFrame: Boolean = false,
 ) {
-  val isTwoFrame = img.width >= img.height * 1.75
-  val frameW = if (isTwoFrame) img.width / 2 else img.width
-  val srcX = if (isTwoFrame && isLosing) frameW else 0
+  val frameCount = when {
+    forceSingleFrame -> 1
+    img.width >= img.height * 2.65 -> 3
+    img.width >= img.height * 1.75 -> 2
+    else -> 1
+  }
+  val frameW = (img.width / frameCount).coerceAtLeast(1)
+  val frameIdx = when {
+    frameCount == 3 && isWinning -> 2
+    frameCount >= 2 && isLosing -> 1
+    else -> 0
+  }
+  val srcX = frameIdx * frameW
   val aspect = frameW.toFloat() / img.height.coerceAtLeast(1).toFloat()
   val drawH = targetSize.roundToInt().coerceAtLeast(1)
   val drawW = (targetSize * aspect).roundToInt().coerceAtLeast(1)
   drawImage(
     image = img,
     srcOffset = IntOffset(srcX.coerceIn(0, img.width - 1), 0),
-    srcSize = IntSize(frameW.coerceIn(1, img.width), img.height.coerceIn(1, img.height)),
+    srcSize = IntSize(frameW.coerceIn(1, img.width - srcX.coerceIn(0, img.width - 1)), img.height.coerceIn(1, img.height)),
     dstOffset = IntOffset((cx - drawW / 2f).roundToInt(), (cy - drawH / 2f).roundToInt()),
     dstSize = IntSize(drawW, drawH),
   )

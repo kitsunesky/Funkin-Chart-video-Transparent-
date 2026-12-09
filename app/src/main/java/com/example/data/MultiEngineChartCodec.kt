@@ -575,6 +575,95 @@ object MultiEngineChartCodec {
     }
   }
 
+  fun parseEventsJson(rawJson: String): Result<List<FnfSongEvent>> = runCatching {
+    val cleaned = rawJson.trim().removePrefix("\uFEFF")
+    val parsedAny = MultiJsonReader(cleaned).parseValue()
+    val events = mutableListOf<FnfSongEvent>()
+
+    fun appendEventList(list: List<Any?>) {
+      for (item in list) {
+        when (item) {
+          is List<*> -> {
+            val evTime = (item.getOrNull(0) as? Number)?.toDouble() ?: continue
+            val subAny = item.getOrNull(1)
+            if (subAny is List<*>) {
+              for (subItem in subAny) {
+                val sub = subItem.asList() ?: continue
+                val evName = sub.getOrNull(0)?.toString()?.takeIf { it.isNotBlank() } ?: continue
+                val v1 = sub.getOrNull(1)?.toString() ?: ""
+                val v2 = sub.getOrNull(2)?.toString() ?: ""
+                events.add(FnfSongEvent(timeMs = evTime, eventName = evName, value1 = v1, value2 = v2))
+              }
+            }
+          }
+          is Map<*, *> -> {
+            @Suppress("UNCHECKED_CAST")
+            val obj = item as Map<String, Any?>
+            val t = obj.dbl("timeMs", obj.dbl("time", obj.dbl("t", 0.0)))
+            val name = obj.str("eventName", obj.str("name", obj.str("e", "")))
+            if (name.isBlank()) continue
+            val params = obj["params"].asList()
+            val vObj = obj["v"].asObj()
+            val v1 = when {
+              obj.containsKey("value1") -> obj.str("value1", "")
+              params != null -> params.getOrNull(0)?.toString() ?: ""
+              vObj != null -> vObj.str("value1", vObj.str("target", vObj.str("num", "")))
+              obj["v"] != null -> obj["v"].toString()
+              else -> ""
+            }
+            val v2 = when {
+              obj.containsKey("value2") -> obj.str("value2", "")
+              params != null -> params.getOrNull(1)?.toString() ?: ""
+              vObj != null -> vObj.str("value2", vObj.str("char", ""))
+              else -> ""
+            }
+            events.add(FnfSongEvent(timeMs = t, eventName = name, value1 = v1, value2 = v2))
+          }
+        }
+      }
+    }
+
+    when (parsedAny) {
+      is List<*> -> appendEventList(parsedAny)
+      is Map<*, *> -> {
+        @Suppress("UNCHECKED_CAST")
+        val root = parsedAny as Map<String, Any?>
+        val songObj = root["song"].asObj()
+        val rawEvents = songObj?.get("events").asList()
+          ?: root["events"].asList()
+          ?: error("Missing 'events' array in events JSON.")
+        appendEventList(rawEvents)
+      }
+      else -> error("Invalid events JSON format.")
+    }
+
+    events.sortedBy { it.timeMs }
+  }
+
+  fun exportEventsJson(chart: FnfChart): String {
+    val groupedEvents = chart.events.sortedBy { it.timeMs }.groupBy { it.timeMs }
+    return buildString {
+      appendLine("{")
+      appendLine("  \"song\": {")
+      if (groupedEvents.isEmpty()) {
+        appendLine("    \"events\": []")
+      } else {
+        appendLine("    \"events\": [")
+        val entries = groupedEvents.entries.toList()
+        entries.forEachIndexed { gIdx, (timeMs, evList) ->
+          val subItems = evList.joinToString(", ") { ev ->
+            "[\"${escapeJson(ev.eventName)}\", \"${escapeJson(ev.value1)}\", \"${escapeJson(ev.value2)}\"]"
+          }
+          val comma = if (gIdx < entries.lastIndex) "," else ""
+          appendLine("      [${formatNum(timeMs)}, [$subItems]]$comma")
+        }
+        appendLine("    ]")
+      }
+      appendLine("  }")
+      append("}")
+    }
+  }
+
   fun exportChart(chart: FnfChart, targetEngine: FnfEngineFormat): String =
     when (targetEngine) {
       FnfEngineFormat.V_SLICE -> exportVSliceChartJson(chart)

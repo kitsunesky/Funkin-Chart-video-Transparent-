@@ -70,14 +70,37 @@
     customHud: {
       oppIconName: null,
       oppIcon: null,
+      oppWinIconName: null,
+      oppWinIcon: null,
+      oppLoseIconName: null,
       bfIconName: null,
       bfIcon: null,
+      bfWinIconName: null,
+      bfWinIcon: null,
+      bfLoseIconName: null,
+      bfLoseIcon: null,
+      oppLoseIcon: null,
       oppBarColor: "#AF66CE",
       bfBarColor: "#31B0D1",
       showScoreText: true,
       showTimeBar: true,
       showRatingPopup: true,
-      customHudTitle: ""
+      customHudTitle: "",
+      ratingPopup: {
+        sheetName: null,
+        xmlName: null,
+        rawXml: null,
+        image: null,
+        sick: [],
+        good: [],
+        bad: [],
+        shit: [],
+        digits: {},
+        detectedRatings: 0,
+        detectedDigits: 0,
+        totalFrames: 0,
+        enabled: true
+      }
     },
     exportFormat: "WEBM_ALPHA",
     exportTargetEngine: "PSYCH",
@@ -548,14 +571,19 @@
     // Custom Health Icons & HUD diagnostics
     var hud = state.customHud;
     el("btn-clear-opp-icon").hidden = !hud.oppIcon;
+    el("btn-clear-opp-win-icon").hidden = !hud.oppWinIcon;
+    el("btn-clear-opp-lose-icon").hidden = !hud.oppLoseIcon;
     el("btn-clear-bf-icon").hidden = !hud.bfIcon;
+    el("btn-clear-bf-win-icon").hidden = !hud.bfWinIcon;
+    el("btn-clear-bf-lose-icon").hidden = !hud.bfLoseIcon;
     el("hud-icon-status").textContent =
-      "Opp Icon: " + (hud.oppIconName || "Default") + " | BF Icon: " + (hud.bfIconName || "Default");
+      "Opp: [Main: " + (hud.oppIconName || "Default") + ", Win: " + (hud.oppWinIconName || "Auto") + ", Lose: " + (hud.oppLoseIconName || "Auto") +
+      "] | BF: [Main: " + (hud.bfIconName || "Default") + ", Win: " + (hud.bfWinIconName || "Auto") + ", Lose: " + (hud.bfLoseIconName || "Auto") + "]";
 
     var palRow = el("hud-palette-chips");
     palRow.innerHTML = "";
     HUD_PALETTES.forEach(function (pal) {
-      var active = hud.oppBarColor === pal.opp && hud.bfBarColor === pal.bf;
+      var active = hud.oppBarColor.toUpperCase() === pal.opp.toUpperCase() && hud.bfBarColor.toUpperCase() === pal.bf.toUpperCase();
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "fc-chip" + (active ? " fc-chip-active" : "");
@@ -568,10 +596,24 @@
       palRow.appendChild(btn);
     });
 
+    el("input-opp-bar-color").value = hud.oppBarColor;
+    el("input-opp-bar-hex").value = hud.oppBarColor.toUpperCase();
+    el("input-bf-bar-color").value = hud.bfBarColor;
+    el("input-bf-bar-hex").value = hud.bfBarColor.toUpperCase();
+
     el("input-hud-title").value = hud.customHudTitle || "";
     el("chip-hud-score").classList.toggle("fc-chip-active", hud.showScoreText !== false);
     el("chip-hud-timebar").classList.toggle("fc-chip-active", hud.showTimeBar !== false);
     el("chip-hud-popup").classList.toggle("fc-chip-active", hud.showRatingPopup !== false);
+
+    // Custom Rating Popup diagnostics
+    var rp = hud.ratingPopup;
+    el("btn-toggle-rating").textContent = rp.enabled !== false ? "Custom Rating Enabled: ON" : "Custom Rating Enabled: OFF";
+    var rpMsg = [];
+    rpMsg.push("Rating PNG: " + (rp.sheetName || "Built-in text"));
+    rpMsg.push("Rating XML: " + (rp.xmlName ? rp.xmlName + " (" + rp.detectedRatings + "/4 ratings, " + rp.detectedDigits + "/10 digits)" : "Not loaded"));
+    el("rating-status").textContent = rpMsg.join(" | ");
+    if (FC.renderRatingPreview) FC.renderRatingPreview(el("rating-preview-canvas"), rp);
   }
 
   function refreshExportEngineChips() {
@@ -979,6 +1021,23 @@
       songEventPresetRow.appendChild(btn);
     });
 
+    el("input-import-events-json").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      file.text().then(function (txt) {
+        try {
+          var imported = FC.parseEventsJson(txt);
+          state.chart.events = (state.chart.events || []).concat(imported).sort(function (a, b) { return a.timeMs - b.timeMs; });
+          state.selectedSongEventId = imported[0].id;
+          refreshAll();
+          showToast("Imported " + imported.length + " events from " + file.name);
+        } catch (err) {
+          showToast("events.json error: " + err.message);
+        }
+      });
+      e.target.value = "";
+    };
+
     el("btn-add-blank-event").onclick = function () {
       var ev = {
         id: FC.nextId(),
@@ -1100,39 +1159,116 @@
       refreshAll();
     };
 
-    // Custom Health Icons & HUD
-    el("input-opp-icon").onchange = function (e) {
+    // Custom Health Icons (Main, Winning, Losing), Bar Colors & Custom Rating Popup
+    function bindIconSlot(inputId, clearBtnId, imgProp, nameProp, label) {
+      el(inputId).onchange = function (e) {
+        var file = e.target.files[0];
+        if (!file) return;
+        loadImageFile(file, function (img) {
+          state.customHud[imgProp] = img;
+          state.customHud[nameProp] = file.name;
+          refreshAll();
+          showToast("Loaded " + label + " (" + file.name + ")");
+        }, function () { showToast("Invalid " + label + " PNG"); });
+        e.target.value = "";
+      };
+      el(clearBtnId).onclick = function () {
+        state.customHud[imgProp] = null;
+        state.customHud[nameProp] = null;
+        refreshAll();
+      };
+    }
+
+    bindIconSlot("input-opp-icon", "btn-clear-opp-icon", "oppIcon", "oppIconName", "Opponent main icon");
+    bindIconSlot("input-opp-win-icon", "btn-clear-opp-win-icon", "oppWinIcon", "oppWinIconName", "Opponent winning icon");
+    bindIconSlot("input-opp-lose-icon", "btn-clear-opp-lose-icon", "oppLoseIcon", "oppLoseIconName", "Opponent losing icon");
+    bindIconSlot("input-bf-icon", "btn-clear-bf-icon", "bfIcon", "bfIconName", "BF main icon");
+    bindIconSlot("input-bf-win-icon", "btn-clear-bf-win-icon", "bfWinIcon", "bfWinIconName", "BF winning icon");
+    bindIconSlot("input-bf-lose-icon", "btn-clear-bf-lose-icon", "bfLoseIcon", "bfLoseIconName", "BF losing icon");
+
+    function bindBarColorPair(colorInputId, hexInputId, prop) {
+      el(colorInputId).oninput = function (e) {
+        state.customHud[prop] = e.target.value.toUpperCase();
+        el(hexInputId).value = state.customHud[prop];
+        renderStage();
+      };
+      el(hexInputId).oninput = function (e) {
+        var raw = e.target.value.trim();
+        if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+          var normalized = raw.charAt(0) === "#" ? raw.toUpperCase() : "#" + raw.toUpperCase();
+          state.customHud[prop] = normalized;
+          el(colorInputId).value = normalized;
+          renderStage();
+        }
+      };
+    }
+
+    bindBarColorPair("input-opp-bar-color", "input-opp-bar-hex", "oppBarColor");
+    bindBarColorPair("input-bf-bar-color", "input-bf-bar-hex", "bfBarColor");
+
+    el("input-rating-png").onchange = function (e) {
       var file = e.target.files[0];
       if (!file) return;
       loadImageFile(file, function (img) {
-        state.customHud.oppIcon = img;
-        state.customHud.oppIconName = file.name;
+        state.customHud.ratingPopup.image = img;
+        state.customHud.ratingPopup.sheetName = file.name;
+        state.customHud.ratingPopup.enabled = true;
+        state.customHud.showRatingPopup = true;
         refreshAll();
-        showToast("Loaded opponent health icon " + file.name);
-      }, function () { showToast("Invalid opponent icon PNG"); });
+        showToast("Loaded rating popup PNG " + file.name);
+      }, function () { showToast("Failed to decode rating popup PNG"); });
       e.target.value = "";
     };
-    el("input-bf-icon").onchange = function (e) {
+    el("input-rating-xml").onchange = function (e) {
       var file = e.target.files[0];
       if (!file) return;
-      loadImageFile(file, function (img) {
-        state.customHud.bfIcon = img;
-        state.customHud.bfIconName = file.name;
-        refreshAll();
-        showToast("Loaded BF health icon " + file.name);
-      }, function () { showToast("Invalid BF icon PNG"); });
+      file.text().then(function (xml) {
+        try {
+          var parsed = FC.parseRatingPopupXml(xml);
+          var rp = state.customHud.ratingPopup;
+          rp.rawXml = xml;
+          rp.xmlName = file.name;
+          rp.sick = parsed.sick;
+          rp.good = parsed.good;
+          rp.bad = parsed.bad;
+          rp.shit = parsed.shit;
+          rp.digits = parsed.digits;
+          rp.detectedRatings = parsed.detectedRatings;
+          rp.detectedDigits = parsed.detectedDigits;
+          rp.totalFrames = parsed.totalFrames;
+          rp.enabled = true;
+          state.customHud.showRatingPopup = true;
+          refreshAll();
+          showToast("Parsed rating XML (" + parsed.detectedRatings + "/4 ratings, " + parsed.detectedDigits + "/10 digits)");
+        } catch (err) {
+          showToast("Rating XML error: " + err.message);
+        }
+      });
       e.target.value = "";
     };
-    el("btn-clear-opp-icon").onclick = function () {
-      state.customHud.oppIcon = null;
-      state.customHud.oppIconName = null;
+    el("btn-toggle-rating").onclick = function () {
+      state.customHud.ratingPopup.enabled = !(state.customHud.ratingPopup.enabled !== false);
       refreshAll();
     };
-    el("btn-clear-bf-icon").onclick = function () {
-      state.customHud.bfIcon = null;
-      state.customHud.bfIconName = null;
+    el("btn-clear-rating").onclick = function () {
+      state.customHud.ratingPopup = {
+        sheetName: null,
+        xmlName: null,
+        rawXml: null,
+        image: null,
+        sick: [],
+        good: [],
+        bad: [],
+        shit: [],
+        digits: {},
+        detectedRatings: 0,
+        detectedDigits: 0,
+        totalFrames: 0,
+        enabled: true
+      };
       refreshAll();
     };
+
     el("input-hud-title").oninput = function (e) {
       state.customHud.customHudTitle = e.target.value;
       renderStage();
@@ -1259,6 +1395,11 @@
       var suffix = state.exportTargetEngine === "V_SLICE" ? "-chart.json" : ".json";
       FC.triggerDownload(json, safeFilename(state.chart.songName) + suffix, "application/json");
       showToast("Downloaded " + FC.engineMeta(state.exportTargetEngine).label + " .json");
+    };
+    el("btn-export-events-json").onclick = function () {
+      var json = FC.exportEventsJson(state.chart);
+      FC.triggerDownload(json, "events.json", "application/json");
+      showToast("Downloaded optional events.json");
     };
     el("btn-export-vslice-meta").onclick = function () {
       var json = FC.exportVSliceMetadataJson(state.chart);

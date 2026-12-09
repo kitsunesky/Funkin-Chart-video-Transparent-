@@ -252,7 +252,11 @@
             <div class="fc-card">
               <div class="fc-card-header">
                 <span class="fc-card-title">CHART EVENTS (<span id="song-event-count">0</span>)</span>
-                <button type="button" id="btn-add-blank-event" class="fc-btn-sm fc-btn-cyan">+ New Event</button>
+                <div class="fc-btn-group">
+                  <label class="fc-btn-sm fc-btn-outline" for="input-import-events-json">Import events.json</label>
+                  <input type="file" id="input-import-events-json" accept=".json,application/json,text/plain" hidden>
+                  <button type="button" id="btn-add-blank-event" class="fc-btn-sm fc-btn-cyan">+ New Event</button>
+                </div>
               </div>
               <div id="song-events-list" class="fc-list"></div>
             </div>
@@ -328,18 +332,48 @@
             </div>
 
             <div class="fc-card">
-              <div class="fc-card-title">CUSTOM HEALTH ICONS &amp; 2021 FNF HUD</div>
-              <p class="fc-muted">Load 2-frame icon-dad.png / icon-bf.png (neutral + losing) or square portraits, customize bar colors and HUD.</p>
+              <div class="fc-card-title">CUSTOM HEALTH ICONS &amp; BAR COLORS</div>
+              <p class="fc-muted">Supports 2-frame (neutral + losing) or 3-frame (neutral + losing + winning) PNG strips, or separate Winning and Losing icon PNGs.</p>
               <div class="fc-btn-row">
-                <label class="fc-btn fc-btn-magenta" for="input-opp-icon">Load Opp Icon .png</label>
+                <label class="fc-btn-sm fc-btn-magenta" for="input-opp-icon">Opp Main .png</label>
                 <input type="file" id="input-opp-icon" accept="image/png,image/*" hidden>
-                <label class="fc-btn fc-btn-cyan" for="input-bf-icon">Load BF Icon .png</label>
+                <button type="button" id="btn-clear-opp-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-opp-win-icon">Opp Win .png</label>
+                <input type="file" id="input-opp-win-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-opp-win-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-opp-lose-icon">Opp Lose .png</label>
+                <input type="file" id="input-opp-lose-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-opp-lose-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+              </div>
+              <div class="fc-btn-row">
+                <label class="fc-btn-sm fc-btn-cyan" for="input-bf-icon">BF Main .png</label>
                 <input type="file" id="input-bf-icon" accept="image/png,image/*" hidden>
-                <button type="button" id="btn-clear-opp-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear Opp</button>
-                <button type="button" id="btn-clear-bf-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear BF</button>
+                <button type="button" id="btn-clear-bf-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-bf-win-icon">BF Win .png</label>
+                <input type="file" id="input-bf-win-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-bf-win-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-bf-lose-icon">BF Lose .png</label>
+                <input type="file" id="input-bf-lose-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-bf-lose-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
               </div>
               <div id="hud-icon-status" class="fc-mono-box">Icons: Default circles | Score &amp; Time Bar active</div>
               <div class="fc-chip-row" id="hud-palette-chips"></div>
+              <div class="fc-form-grid">
+                <label class="fc-field">
+                  <span>Opponent Bar Color</span>
+                  <div class="fc-btn-group">
+                    <input type="color" id="input-opp-bar-color" value="#AF66CE">
+                    <input type="text" id="input-opp-bar-hex" value="#AF66CE" maxlength="7">
+                  </div>
+                </label>
+                <label class="fc-field">
+                  <span>BF Bar Color</span>
+                  <div class="fc-btn-group">
+                    <input type="color" id="input-bf-bar-color" value="#31B0D1">
+                    <input type="text" id="input-bf-bar-hex" value="#31B0D1" maxlength="7">
+                  </div>
+                </label>
+              </div>
               <label class="fc-field">
                 <span>Custom HUD Label / Watermark (Optional)</span>
                 <input type="text" id="input-hud-title" placeholder="e.g. Psych 0.7 | Hard">
@@ -349,6 +383,23 @@
                 <button type="button" id="chip-hud-timebar" class="fc-chip fc-chip-active">Song Time Bar</button>
                 <button type="button" id="chip-hud-popup" class="fc-chip fc-chip-active">Rating Popup</button>
               </div>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">CUSTOM RATING POPUP (SPRITESHEET PNG + SPARROW XML)</div>
+              <p class="fc-muted">Upload spritesheet PNG + Sparrow XML containing sick, good, bad, shit and num0-num9 combo digits.</p>
+              <div class="fc-btn-row">
+                <label class="fc-btn fc-btn-magenta" for="input-rating-png">Load Rating .png</label>
+                <input type="file" id="input-rating-png" accept="image/png,image/*" hidden>
+                <label class="fc-btn fc-btn-cyan" for="input-rating-xml">Load Rating .xml</label>
+                <input type="file" id="input-rating-xml" accept=".xml,text/xml,application/xml" hidden>
+              </div>
+              <div class="fc-btn-row">
+                <button type="button" id="btn-toggle-rating" class="fc-btn fc-btn-outline">Custom Rating Enabled: ON</button>
+                <button type="button" id="btn-clear-rating" class="fc-btn fc-btn-danger">Clear Rating Popup</button>
+              </div>
+              <div id="rating-status" class="fc-mono-box">Using built-in text rating popups.</div>
+              <canvas id="rating-preview-canvas" width="520" height="100" class="fc-skin-preview"></canvas>
             </div>
           </div>
 
@@ -498,6 +549,7 @@
               <div class="fc-chip-row" id="export-engine-chips"></div>
               <div class="fc-btn-row">
                 <button type="button" id="btn-export-chart-json" class="fc-btn fc-btn-cyan">Download Chart .json</button>
+                <button type="button" id="btn-export-events-json" class="fc-btn fc-btn-outline">Download events.json</button>
                 <button type="button" id="btn-export-vslice-meta" class="fc-btn fc-btn-outline" hidden>Download -metadata.json</button>
                 <button type="button" id="btn-export-lua" class="fc-btn fc-btn-outline">Download .lua Modchart</button>
               </div>

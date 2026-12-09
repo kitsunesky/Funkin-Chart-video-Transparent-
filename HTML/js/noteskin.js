@@ -203,9 +203,85 @@
     return frames[idx];
   }
 
+  function parseRatingPopupXml(rawXml) {
+    var parsed = parseRawSubTextures(rawXml);
+    var groups = groupSubTextures(parsed.subTextures);
+    var grouped = groups.grouped;
+    var normalized = groups.normalized;
+
+    var sick = findAnim(grouped, normalized, ["sick", "rating sick", "judgement sick", "marvelous"]);
+    var good = findAnim(grouped, normalized, ["good", "rating good", "judgement good"]);
+    var bad = findAnim(grouped, normalized, ["bad", "rating bad", "judgement bad"]);
+    var shit = findAnim(grouped, normalized, ["shit", "rating shit", "judgement shit", "miss", "awful"]);
+
+    var digits = {};
+    var detectedDigits = 0;
+    for (var d = 0; d <= 9; d++) {
+      var matches = parsed.subTextures.filter(function (st) {
+        var raw = st.name.trim().toLowerCase();
+        var base = raw
+          .replace(/(\d)\d{4}$/, "$1")
+          .replace(/[_ -]+\d{4}$/, "")
+          .trim();
+        return (
+          base === "num" + d ||
+          base === "num " + d ||
+          base === "num_" + d ||
+          base === "num-" + d ||
+          base === "digit" + d ||
+          base === "digit " + d ||
+          base === "digit_" + d ||
+          base === "combo" + d ||
+          base === "combo " + d ||
+          base === "combo_" + d ||
+          base === String(d)
+        );
+      }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+      if (matches.length) {
+        digits[d] = matches;
+        detectedDigits++;
+      }
+    }
+
+    var detectedRatings = [sick, good, bad, shit].filter(function (arr) { return arr.length > 0; }).length;
+    return {
+      sick: sick,
+      good: good,
+      bad: bad,
+      shit: shit,
+      digits: digits,
+      detectedRatings: detectedRatings,
+      detectedDigits: detectedDigits,
+      totalFrames: parsed.subTextures.length
+    };
+  }
+
+  function ratingFrameForLabel(ratingPopup, label, ageMs) {
+    if (!ratingPopup) return null;
+    var key = String(label || "").toLowerCase();
+    var preferred = key.indexOf("sick") >= 0 || key.indexOf("ready") >= 0
+      ? ratingPopup.sick
+      : (key.indexOf("good") >= 0
+        ? ratingPopup.good
+        : (key.indexOf("bad") >= 0 ? ratingPopup.bad : ratingPopup.shit));
+    var frames = preferred && preferred.length
+      ? preferred
+      : [ratingPopup.sick, ratingPopup.good, ratingPopup.bad, ratingPopup.shit].find(function (arr) { return arr && arr.length; }) || [];
+    return frameAt(frames, Math.max(0, ageMs || 0), 24);
+  }
+
+  function ratingFrameForDigit(ratingPopup, digit, ageMs) {
+    if (!ratingPopup || !ratingPopup.digits) return null;
+    var frames = ratingPopup.digits[digit] || [];
+    return frameAt(frames, Math.max(0, ageMs || 0), 24);
+  }
+
   FC.NOTESKIN_PRESETS = NOTESKIN_PRESETS;
   FC.parseSparrowXml = parseSparrowXml;
   FC.parseSplashXml = parseSplashXml;
+  FC.parseRatingPopupXml = parseRatingPopupXml;
   FC.splashFrameAt = splashFrameAt;
+  FC.ratingFrameForLabel = ratingFrameForLabel;
+  FC.ratingFrameForDigit = ratingFrameForDigit;
   FC.frameAt = frameAt;
 })(window.FunkinChart = window.FunkinChart || {});

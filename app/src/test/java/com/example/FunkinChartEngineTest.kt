@@ -595,6 +595,70 @@ class FunkinChartEngineTest {
     assertEquals(0.2f, lane5After.noteAlpha, 0.01f)
   }
 
+  @Test
+  fun `optional events json import export, custom rating popup xml parser, and new modchart presets work`() {
+    val chart = FnfChart(
+      songName = "EventsPack",
+      bpm = 140f,
+      speed = 2.6f,
+      sections = listOf(FnfSection(index = 0, bpm = 140f, mustHitSection = true, notes = emptyList())),
+      events = listOf(
+        FnfSongEvent(timeMs = 500.0, eventName = "Hey!", value1 = "BF", value2 = ""),
+        FnfSongEvent(timeMs = 1250.0, eventName = "Change Scroll Speed", value1 = "1.4", value2 = "0.5"),
+      ),
+    )
+
+    val exportedEventsJson = MultiEngineChartCodec.exportEventsJson(chart)
+    val parsedPsychEvents = MultiEngineChartCodec.parseEventsJson(exportedEventsJson).getOrThrow()
+    assertEquals(2, parsedPsychEvents.size)
+    assertEquals("Hey!", parsedPsychEvents[0].eventName)
+    assertEquals("1.4", parsedPsychEvents[1].value1)
+
+    val codenameAndVSliceEventsJson = """
+      {
+        "events": [
+          { "time": 250, "name": "Camera Flash", "params": ["0.9", "0.4"] },
+          { "t": 750, "e": "Add Camera Zoom", "v": { "value1": "0.06", "value2": "0.02" } }
+        ]
+      }
+    """.trimIndent()
+    val mixedEvents = MultiEngineChartCodec.parseEventsJson(codenameAndVSliceEventsJson).getOrThrow()
+    assertEquals(2, mixedEvents.size)
+    assertEquals("Camera Flash", mixedEvents[0].eventName)
+    assertEquals("0.06", mixedEvents[1].value1)
+
+    val ratingXml = """
+      <?xml version="1.0" encoding="utf-8"?>
+      <TextureAtlas imagePath="ratings.png">
+        <SubTexture name="sick0000" x="0" y="0" width="320" height="140"/>
+        <SubTexture name="good0000" x="320" y="0" width="320" height="140"/>
+        <SubTexture name="bad0000" x="0" y="140" width="280" height="140"/>
+        <SubTexture name="shit0000" x="280" y="140" width="280" height="140"/>
+        <SubTexture name="num00000" x="0" y="300" width="80" height="100"/>
+        <SubTexture name="num10000" x="80" y="300" width="80" height="100"/>
+        <SubTexture name="num50000" x="160" y="300" width="80" height="100"/>
+        <SubTexture name="num90000" x="240" y="300" width="80" height="100"/>
+      </TextureAtlas>
+    """.trimIndent()
+    val ratingPopup = SparrowXmlParser.parseRatingPopup(ratingXml).getOrThrow()
+    assertEquals(4, ratingPopup.detectedRatingsCount)
+    assertEquals(4, ratingPopup.detectedDigitsCount)
+    assertEquals("sick0000", ratingPopup.frameForRating("Sick!!", 0.0)?.name)
+    assertEquals("good0000", ratingPopup.frameForRating("good", 0.0)?.name)
+    assertEquals("num00000", ratingPopup.frameForDigit(0, 0.0)?.name)
+    assertEquals("num50000", ratingPopup.frameForDigit(5, 0.0)?.name)
+    assertEquals("num90000", ratingPopup.frameForDigit(9, 0.0)?.name)
+
+    val oppSwap = ModchartEngine.createPresetEvent("Opp to BF Side", 4f)
+    assertEquals(ModchartBehavior.KEYFRAME_EASE, oppSwap.behavior)
+    assertEquals(576f, oppSwap.offsetX, 0.01f)
+    val vortex = ModchartEngine.createPresetEvent("Spiral Vortex", 8f)
+    assertEquals(360f, vortex.angleDeg, 0.01f)
+    val resetAll = ModchartEngine.createPresetEvent("Reset All", 24f)
+    assertEquals(0f, resetAll.offsetX, 0.01f)
+    assertEquals(1f, resetAll.noteAlpha, 0.01f)
+  }
+
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {
     outer@ for (i in 0..(haystack.size - needle.size)) {
       for (j in needle.indices) {

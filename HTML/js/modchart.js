@@ -229,8 +229,18 @@
 
   var MOD_PRESETS = [
     "Keyframe Slide",
+    "Reset All",
+    "Opp to BF Side",
+    "BF to Opp Side",
+    "Spiral Vortex",
+    "Upside Flip",
+    "ZigZag Snap",
+    "Shrink & Fade",
+    "Pulse Zoom",
+    "Split Spread",
     "Hide Opp Notes",
     "Show Opp Notes",
+    "Hide BF Notes",
     "Fade Notes 35%",
     "Hide Strums",
     "Wave Strum",
@@ -268,15 +278,82 @@
     };
     switch (presetName) {
       case "Keyframe Slide":
+        base.endStep = safeStart + 16;
+        base.easing = "BACK_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.offsetX = 64;
+        base.offsetY = 20;
+        base.angleDeg = 180;
+        break;
+      case "Reset All":
         base.endStep = safeStart + 8;
+        base.easing = "QUAD_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        break;
+      case "Opp to BF Side":
+        base.target = "OPPONENT";
+        base.targetLanes = [0, 1, 2, 3];
+        base.endStep = safeStart + 12;
         base.easing = "CUBIC_IN_OUT";
         base.behavior = "KEYFRAME_EASE";
-        base.offsetX = 48;
-        base.offsetY = -20;
+        base.offsetX = 576;
+        break;
+      case "BF to Opp Side":
+        base.target = "PLAYER";
+        base.targetLanes = [4, 5, 6, 7];
+        base.endStep = safeStart + 12;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.offsetX = -576;
+        break;
+      case "Spiral Vortex":
+        base.endStep = safeStart + 32;
+        base.waveAmpX = 48;
+        base.waveAmpY = 44;
+        base.waveSpeed = 2.4;
+        base.angleDeg = 360;
+        break;
+      case "Upside Flip":
+        base.endStep = safeStart + 16;
+        base.easing = "BACK_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.offsetY = 48;
         base.angleDeg = 180;
+        break;
+      case "ZigZag Snap":
+        base.endStep = safeStart + 16;
+        base.easing = "BOUNCE_OUT";
+        base.behavior = "PING_PONG";
+        base.offsetX = 72;
+        base.offsetY = 36;
+        break;
+      case "Shrink & Fade":
+        base.endStep = safeStart + 16;
+        base.easing = "QUAD_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.scaleX = 0.55;
+        base.scaleY = 0.55;
+        base.noteAlpha = 0.45;
+        break;
+      case "Pulse Zoom":
+        base.target = "PLAYER";
+        base.endStep = safeStart + 8;
+        base.easing = "ELASTIC_OUT";
+        base.behavior = "PING_PONG";
+        base.scaleX = 1.42;
+        base.scaleY = 1.42;
+        base.noteAlpha = 0.78;
+        break;
+      case "Split Spread":
+        base.endStep = safeStart + 24;
+        base.waveAmpX = 36;
+        base.waveSpeed = 1.1;
+        base.offsetY = -20;
+        base.scaleX = 0.9;
         break;
       case "Hide Opp Notes":
         base.target = "OPPONENT";
+        base.targetLanes = [0, 1, 2, 3];
         base.endStep = safeStart + 1;
         base.easing = "LINEAR";
         base.behavior = "STEP_INSTANT";
@@ -285,25 +362,39 @@
         break;
       case "Show Opp Notes":
         base.target = "OPPONENT";
-        base.endStep = safeStart + 1;
-        base.easing = "LINEAR";
-        base.behavior = "STEP_INSTANT";
+        base.targetLanes = [0, 1, 2, 3];
+        base.endStep = safeStart + 8;
+        base.easing = "QUAD_OUT";
+        base.behavior = "KEYFRAME_EASE";
         base.notesVisible = true;
         base.noteAlpha = 1;
         break;
+      case "Hide BF Notes":
+        base.target = "PLAYER";
+        base.targetLanes = [4, 5, 6, 7];
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.notesVisible = false;
+        base.noteAlpha = 0;
+        break;
       case "Fade Notes 35%":
-        base.endStep = safeStart + 8;
+        base.target = "PLAYER";
+        base.targetLanes = [4, 5, 6, 7];
+        base.endStep = safeStart + 12;
         base.easing = "SINE_IN_OUT";
         base.behavior = "KEYFRAME_EASE";
         base.noteAlpha = 0.35;
         break;
       case "Hide Strums":
         base.target = "OPPONENT";
+        base.targetLanes = [0, 1, 2, 3];
         base.endStep = safeStart + 1;
         base.easing = "LINEAR";
         base.behavior = "STEP_INSTANT";
         base.strumsVisible = false;
         base.alpha = 0;
+        base.noteAlpha = 0.6;
         break;
       case "Wave Strum":
         base.endStep = safeStart + 32;
@@ -337,7 +428,7 @@
         base.easing = "CUBIC_IN_OUT";
         base.behavior = "PING_PONG";
         base.alpha = 0.2;
-        base.noteAlpha = 0.25;
+        base.noteAlpha = 0.2;
         break;
       case "Bounce Shift":
         base.target = "PLAYER";

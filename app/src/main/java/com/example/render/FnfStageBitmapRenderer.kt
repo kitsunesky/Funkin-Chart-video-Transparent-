@@ -562,11 +562,28 @@ class FnfStageBitmapRenderer(
     val iconCenterY = barY + barH / 2f
     val iconSize = 68f * unitScale * iconPulse
 
-    // Opponent icon (left of split; losing frame when hp > 1.6f)
+    val oppLosing = stats.hp >= 1.6f
+    val oppWinning = stats.hp <= 0.4f
+    val bfLosing = stats.hp <= 0.4f
+    val bfWinning = stats.hp >= 1.6f
+
+    // Opponent icon (left of split; supports separate win/lose bitmaps or 2/3-frame strip)
     val p2X = splitX - 30f * unitScale
-    val oppBmp = hud.oppIconBitmap
-    if (oppBmp != null) {
-      drawHealthIconBitmap(oppBmp, p2X, iconCenterY, iconSize, isLosing = stats.hp > 1.6f)
+    val oppCustom = when {
+      oppWinning && hud.oppWinningIconBitmap != null -> hud.oppWinningIconBitmap to true
+      oppLosing && hud.oppLosingIconBitmap != null -> hud.oppLosingIconBitmap to true
+      else -> hud.oppIconBitmap to false
+    }
+    if (oppCustom.first != null) {
+      drawHealthIconBitmap(
+        bmp = oppCustom.first!!,
+        cx = p2X,
+        cy = iconCenterY,
+        targetSize = iconSize,
+        isLosing = if (oppCustom.second) false else oppLosing,
+        isWinning = if (oppCustom.second) false else oppWinning,
+        forceSingleFrame = oppCustom.second,
+      )
     } else {
       val iconR = 22f * unitScale * iconPulse
       fillPaint.color = hud.oppBarColorArgb
@@ -580,11 +597,23 @@ class FnfStageBitmapRenderer(
       canvas.drawText(chart.player2.take(3).uppercase(), p2X, iconCenterY + 5f * unitScale, textPaint)
     }
 
-    // Player icon (right of split; losing frame when hp < 0.4f)
+    // Player icon (right of split; supports separate win/lose bitmaps or 2/3-frame strip)
     val p1X = splitX + 30f * unitScale
-    val bfBmp = hud.bfIconBitmap
-    if (bfBmp != null) {
-      drawHealthIconBitmap(bfBmp, p1X, iconCenterY, iconSize, isLosing = stats.hp < 0.4f)
+    val bfCustom = when {
+      bfWinning && hud.bfWinningIconBitmap != null -> hud.bfWinningIconBitmap to true
+      bfLosing && hud.bfLosingIconBitmap != null -> hud.bfLosingIconBitmap to true
+      else -> hud.bfIconBitmap to false
+    }
+    if (bfCustom.first != null) {
+      drawHealthIconBitmap(
+        bmp = bfCustom.first!!,
+        cx = p1X,
+        cy = iconCenterY,
+        targetSize = iconSize,
+        isLosing = if (bfCustom.second) false else bfLosing,
+        isWinning = if (bfCustom.second) false else bfWinning,
+        forceSingleFrame = bfCustom.second,
+      )
     } else {
       val iconR = 22f * unitScale * iconPulse
       fillPaint.color = hud.bfBarColorArgb
@@ -607,16 +636,63 @@ class FnfStageBitmapRenderer(
       canvas.drawText(text, centerX, barY + barH + 24f * unitScale, textPaint)
     }
 
-    // Hit Rating & Combo Popup
-    if (hud.showRatingPopup && stats.lastHitAgeMs <= 420.0 && stats.combo > 0) {
-      val p = (stats.lastHitAgeMs / 420.0).toFloat().coerceIn(0f, 1f)
-      val alpha = ((1f - p) * 255f).toInt().coerceIn(0, 255)
-      val rise = p * 26f * unitScale
-      textPaint.textSize = 26f * unitScale
-      textPaint.color = 0xFF00E5FF.toInt()
-      textPaint.alpha = alpha
-      canvas.drawText("${stats.ratingLabel.uppercase()}  ${stats.combo}x", centerX, height * 0.48f - rise, textPaint)
-      textPaint.alpha = 255
+    // Hit Rating & Combo Popup (Custom Spritesheet+XML or Classic Vector Text)
+    if (hud.showRatingPopup && stats.lastHitAgeMs <= 520.0 && stats.combo > 0) {
+      val popup = hud.customRatingPopup
+      val p = (stats.lastHitAgeMs / 520.0).toFloat().coerceIn(0f, 1f)
+      val fade = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
+      val alphaInt = (fade * 255f).toInt().coerceIn(0, 255)
+      val secT = (stats.lastHitAgeMs / 1000.0).toFloat()
+      val hopY = (-165f * secT + 310f * secT * secT) * unitScale
+
+      if (popup.isReady && popup.bitmap != null) {
+        val sheet = popup.bitmap
+        val popCx = width * 0.56f
+        val popCy = height * 0.44f + hopY
+        val ratingSub = popup.frameForRating(stats.ratingLabel, stats.lastHitAgeMs)
+        if (ratingSub != null) {
+          drawSparrowSprite(
+            sheet = sheet,
+            sub = ratingSub,
+            cx = popCx,
+            cy = popCy,
+            targetSize = 165f * unitScale,
+            angleDeg = 0f,
+            scaleX = 1f,
+            scaleY = 1f,
+            alphaInt = alphaInt,
+            isHurt = false,
+          )
+        }
+        if (popup.detectedDigitsCount > 0) {
+          val digitsStr = stats.combo.toString().padStart(3, '0')
+          val stepDigit = 36f * unitScale
+          val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
+          digitsStr.forEachIndexed { idx, ch ->
+            val dSub = popup.frameForDigit(ch.digitToInt(), stats.lastHitAgeMs)
+            if (dSub != null) {
+              drawSparrowSprite(
+                sheet = sheet,
+                sub = dSub,
+                cx = startX + idx * stepDigit,
+                cy = popCy + 58f * unitScale,
+                targetSize = 52f * unitScale,
+                angleDeg = 0f,
+                scaleX = 1f,
+                scaleY = 1f,
+                alphaInt = alphaInt,
+                isHurt = false,
+              )
+            }
+          }
+        }
+      } else {
+        textPaint.textSize = 26f * unitScale
+        textPaint.color = 0xFF00E5FF.toInt()
+        textPaint.alpha = alphaInt
+        canvas.drawText("${stats.ratingLabel.uppercase()}  ${stats.combo}x", centerX, height * 0.48f + hopY, textPaint)
+        textPaint.alpha = 255
+      }
     }
   }
 
@@ -626,11 +702,23 @@ class FnfStageBitmapRenderer(
     cy: Float,
     targetSize: Float,
     isLosing: Boolean,
+    isWinning: Boolean = false,
+    forceSingleFrame: Boolean = false,
   ) {
-    val isTwoFrameGrid = bmp.width >= bmp.height * 1.75
-    val frameW = if (isTwoFrameGrid) bmp.width / 2 else bmp.width
-    val srcX = if (isTwoFrameGrid && isLosing) frameW else 0
-    srcRect.set(srcX, 0, srcX + frameW, bmp.height)
+    val frameCount = when {
+      forceSingleFrame -> 1
+      bmp.width >= bmp.height * 2.65 -> 3
+      bmp.width >= bmp.height * 1.75 -> 2
+      else -> 1
+    }
+    val frameW = (bmp.width / frameCount).coerceAtLeast(1)
+    val frameIdx = when {
+      frameCount == 3 && isWinning -> 2
+      frameCount >= 2 && isLosing -> 1
+      else -> 0
+    }
+    val srcX = frameIdx * frameW
+    srcRect.set(srcX, 0, (srcX + frameW).coerceAtMost(bmp.width), bmp.height)
     val aspect = frameW.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
     val drawH = targetSize
     val drawW = targetSize * aspect

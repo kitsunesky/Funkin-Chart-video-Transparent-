@@ -88,6 +88,7 @@ fun ExportPanel(
   onDownloadVideo: () -> Unit,
   onCancelExport: () -> Unit,
   onExportJson: () -> Unit,
+  onExportEventsJson: () -> Unit,
   onExportVSliceMetadata: () -> Unit,
   onExportLua: () -> Unit,
   modifier: Modifier = Modifier,
@@ -343,6 +344,16 @@ fun ExportPanel(
         Spacer(Modifier.width(4.dp))
         Text("Modchart .lua", style = MaterialTheme.typography.labelMedium)
       }
+    }
+
+    OutlinedButton(
+      onClick = onExportEventsJson,
+      enabled = !isBusy,
+      modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("export_events_json_button"),
+    ) {
+      Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+      Spacer(Modifier.width(6.dp))
+      Text("Optional events.json (Psych Format)", style = MaterialTheme.typography.labelMedium)
     }
 
     if (targetEngine == FnfEngineFormat.V_SLICE) {

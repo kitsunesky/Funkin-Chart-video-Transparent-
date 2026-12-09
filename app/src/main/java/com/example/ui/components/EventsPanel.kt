@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -61,6 +62,7 @@ fun EventsPanel(
   onSelectEvent: (String) -> Unit,
   onAddPreset: (FnfEventPreset) -> Unit,
   onAddBlank: () -> Unit,
+  onImportEventsJson: () -> Unit,
   onUpdateEvent: (FnfSongEvent) -> Unit,
   onDeleteEvent: (String) -> Unit,
   modifier: Modifier = Modifier,
@@ -86,13 +88,23 @@ fun EventsPanel(
         style = MaterialTheme.typography.titleSmall,
         color = FnfYellow,
       )
-      OutlinedButton(
-        onClick = onAddBlank,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("add_song_event_button"),
-      ) {
-        Icon(Icons.Default.Add, contentDescription = "Add event", modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("New Event", style = MaterialTheme.typography.labelMedium)
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(
+          onClick = onImportEventsJson,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("import_events_json_button"),
+        ) {
+          Icon(Icons.Default.FileOpen, contentDescription = "Import events.json", modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("events.json", style = MaterialTheme.typography.labelSmall)
+        }
+        OutlinedButton(
+          onClick = onAddBlank,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("add_song_event_button"),
+        ) {
+          Icon(Icons.Default.Add, contentDescription = "Add event", modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("New", style = MaterialTheme.typography.labelSmall)
+        }
       }
     }
 

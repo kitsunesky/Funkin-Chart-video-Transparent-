@@ -542,9 +542,103 @@
     return lines.join("\n");
   }
 
+  function parseEventsJson(rawJson) {
+    var cleaned = rawJson.trim().replace(/^\uFEFF/, "");
+    var parsed = JSON.parse(cleaned);
+    var out = [];
+
+    function pushPsychArray(arr) {
+      arr.forEach(function (pair) {
+        if (!Array.isArray(pair) || pair.length < 2) return;
+        var t = Number(pair[0] || 0);
+        if (Array.isArray(pair[1])) {
+          pair[1].forEach(function (sub) {
+            if (!Array.isArray(sub) || !sub[0]) return;
+            out.push({
+              id: FC.nextId(),
+              timeMs: t,
+              eventName: String(sub[0]),
+              value1: sub[1] != null ? String(sub[1]) : "",
+              value2: sub[2] != null ? String(sub[2]) : ""
+            });
+          });
+        } else if (typeof pair[1] === "string") {
+          out.push({
+            id: FC.nextId(),
+            timeMs: t,
+            eventName: pair[1],
+            value1: pair[2] != null ? String(pair[2]) : "",
+            value2: pair[3] != null ? String(pair[3]) : ""
+          });
+        }
+      });
+    }
+
+    function pushObjectArray(arr) {
+      arr.forEach(function (ev) {
+        if (!ev || typeof ev !== "object") return;
+        if (Array.isArray(ev)) {
+          pushPsychArray([ev]);
+          return;
+        }
+        var t = Number(ev.time != null ? ev.time : (ev.t != null ? ev.t : (ev.timeMs || 0)));
+        var name = ev.name || ev.e || ev.eventName;
+        if (!name) return;
+        var v1 = "";
+        var v2 = "";
+        if (Array.isArray(ev.params)) {
+          v1 = ev.params[0] != null ? String(ev.params[0]) : "";
+          v2 = ev.params[1] != null ? String(ev.params[1]) : "";
+        } else if (ev.v && typeof ev.v === "object") {
+          v1 = String(ev.v.value1 != null ? ev.v.value1 : (ev.v.target || ev.v.num || ""));
+          v2 = String(ev.v.value2 != null ? ev.v.value2 : (ev.v.char || ""));
+        } else {
+          v1 = ev.value1 != null ? String(ev.value1) : (ev.v != null ? String(ev.v) : "");
+          v2 = ev.value2 != null ? String(ev.value2) : "";
+        }
+        out.push({
+          id: FC.nextId(),
+          timeMs: t,
+          eventName: String(name),
+          value1: v1,
+          value2: v2
+        });
+      });
+    }
+
+    if (Array.isArray(parsed)) {
+      pushObjectArray(parsed);
+    } else if (parsed && typeof parsed === "object") {
+      var songObj = parsed.song && typeof parsed.song === "object" && !Array.isArray(parsed.song) ? parsed.song : parsed;
+      var rawEvents = Array.isArray(songObj.events) ? songObj.events : (Array.isArray(parsed.events) ? parsed.events : null);
+      if (!rawEvents) throw new Error("No events array found in events.json");
+      pushObjectArray(rawEvents);
+    } else {
+      throw new Error("Invalid events.json root");
+    }
+
+    if (!out.length) throw new Error("No valid events found in events.json");
+    return out.sort(function (a, b) { return a.timeMs - b.timeMs; });
+  }
+
+  function exportEventsJson(chart) {
+    var evMap = {};
+    (chart.events || []).slice().sort(function (a, b) { return a.timeMs - b.timeMs; }).forEach(function (ev) {
+      var tKey = String(Number(ev.timeMs.toFixed(3)));
+      if (!evMap[tKey]) evMap[tKey] = [];
+      evMap[tKey].push([ev.eventName, ev.value1 || "", ev.value2 || ""]);
+    });
+    var packed = Object.keys(evMap).map(function (tKey) {
+      return [Number(tKey), evMap[tKey]];
+    });
+    return JSON.stringify({ song: { events: packed } }, null, 2);
+  }
+
   FC.ENGINES = ENGINES;
   FC.engineMeta = engineMeta;
   FC.parseChart = parseChart;
+  FC.parseEventsJson = parseEventsJson;
+  FC.exportEventsJson = exportEventsJson;
   FC.parseVSliceMetadata = parseVSliceMetadata;
   FC.exportChart = exportChart;
   FC.exportVSliceMetadataJson = exportVSliceMetadataJson;

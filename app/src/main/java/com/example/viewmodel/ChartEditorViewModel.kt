@@ -25,6 +25,7 @@ import com.example.modchart.ModchartEngine
 import com.example.model.ChartWorkspaceTab
 import com.example.model.CustomHudConfig
 import com.example.model.CustomNoteskin
+import com.example.model.CustomRatingPopup
 import com.example.model.CustomSplash
 import com.example.model.ExportFormat
 import com.example.model.ExportResolution
@@ -87,6 +88,15 @@ data class EditorUiState(
   val hasVSliceMetadata: Boolean = false,
   val statusMessage: String? = null,
 )
+
+enum class HealthIconSlot {
+  OPP_MAIN,
+  OPP_WINNING,
+  OPP_LOSING,
+  BF_MAIN,
+  BF_WINNING,
+  BF_LOSING,
+}
 
 class ChartEditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -578,6 +588,40 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
+  // Optional standalone events.json import & export
+  fun importEventsJson(uri: Uri, replaceExisting: Boolean = false) {
+    viewModelScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        val raw = getApplication<Application>().contentResolver.openInputStream(uri)
+          ?.bufferedReader()
+          ?.use { it.readText() }
+          ?: throw IllegalStateException("Could not read events.json file.")
+        MultiEngineChartCodec.parseEventsJson(raw)
+      }
+      result.fold(
+        onSuccess = { importedEvents ->
+          _uiState.update { state ->
+            val combined = if (replaceExisting) {
+              importedEvents
+            } else {
+              (state.chart.events + importedEvents).sortedBy { it.timeMs }
+            }
+            state.copy(
+              chart = state.chart.copy(events = combined),
+              selectedSongEventId = importedEvents.firstOrNull()?.id ?: state.selectedSongEventId,
+              statusMessage = "Imported ${importedEvents.size} events from events.json",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Invalid events.json: ${err.localizedMessage ?: "Parse error"}")
+          }
+        },
+      )
+    }
+  }
+
   // Import Any FNF Engine Chart .json (Psych, V-Slice, P-Slice, Codename, Kade, Forever, Nightmare)
   fun importPsychJson(uri: Uri) {
     pausePlayback()
@@ -920,32 +964,43 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
-  // Custom Health Icons & HUD Customization
+  // Custom Health Icons (Neutral / Winning / Losing) & HUD Customization
   fun loadHealthIcon(uri: Uri, isPlayer: Boolean) {
+    loadHealthIconSlot(uri, if (isPlayer) HealthIconSlot.BF_MAIN else HealthIconSlot.OPP_MAIN)
+  }
+
+  fun clearHealthIcon(isPlayer: Boolean) {
+    clearHealthIconSlot(if (isPlayer) HealthIconSlot.BF_MAIN else HealthIconSlot.OPP_MAIN)
+  }
+
+  fun loadHealthIconSlot(uri: Uri, slot: HealthIconSlot) {
     viewModelScope.launch {
-      val fallback = if (isPlayer) "icon-bf.png" else "icon-dad.png"
+      val fallback = when (slot) {
+        HealthIconSlot.OPP_MAIN -> "icon-dad.png"
+        HealthIconSlot.OPP_WINNING -> "icon-dad-win.png"
+        HealthIconSlot.OPP_LOSING -> "icon-dad-lose.png"
+        HealthIconSlot.BF_MAIN -> "icon-bf.png"
+        HealthIconSlot.BF_WINNING -> "icon-bf-win.png"
+        HealthIconSlot.BF_LOSING -> "icon-bf-lose.png"
+      }
       val name = resolveDisplayName(uri) ?: fallback
       val result = decodeArgbBitmap(uri)
       result.fold(
         onSuccess = { bitmap ->
+          val imgBmp = bitmap.asImageBitmap()
           _uiState.update { state ->
-            val nextHud = if (isPlayer) {
-              state.customHud.copy(
-                bfIconName = name,
-                bfIconBitmap = bitmap,
-                bfIconImageBitmap = bitmap.asImageBitmap(),
-              )
-            } else {
-              state.customHud.copy(
-                oppIconName = name,
-                oppIconBitmap = bitmap,
-                oppIconImageBitmap = bitmap.asImageBitmap(),
-              )
+            val h = state.customHud
+            val nextHud = when (slot) {
+              HealthIconSlot.OPP_MAIN -> h.copy(oppIconName = name, oppIconBitmap = bitmap, oppIconImageBitmap = imgBmp)
+              HealthIconSlot.OPP_WINNING -> h.copy(oppWinningIconName = name, oppWinningIconBitmap = bitmap, oppWinningIconImageBitmap = imgBmp)
+              HealthIconSlot.OPP_LOSING -> h.copy(oppLosingIconName = name, oppLosingIconBitmap = bitmap, oppLosingIconImageBitmap = imgBmp)
+              HealthIconSlot.BF_MAIN -> h.copy(bfIconName = name, bfIconBitmap = bitmap, bfIconImageBitmap = imgBmp)
+              HealthIconSlot.BF_WINNING -> h.copy(bfWinningIconName = name, bfWinningIconBitmap = bitmap, bfWinningIconImageBitmap = imgBmp)
+              HealthIconSlot.BF_LOSING -> h.copy(bfLosingIconName = name, bfLosingIconBitmap = bitmap, bfLosingIconImageBitmap = imgBmp)
             }
-            val side = if (isPlayer) "BF" else "Opponent"
             state.copy(
               customHud = nextHud,
-              statusMessage = "Loaded $side icon: $name (${bitmap.width}x${bitmap.height})",
+              statusMessage = "Loaded icon: $name (${bitmap.width}x${bitmap.height})",
             )
           }
         },
@@ -958,14 +1013,112 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
-  fun clearHealthIcon(isPlayer: Boolean) {
+  fun clearHealthIconSlot(slot: HealthIconSlot) {
     _uiState.update { state ->
-      val nextHud = if (isPlayer) {
-        state.customHud.copy(bfIconName = null, bfIconBitmap = null, bfIconImageBitmap = null)
-      } else {
-        state.customHud.copy(oppIconName = null, oppIconBitmap = null, oppIconImageBitmap = null)
+      val h = state.customHud
+      val nextHud = when (slot) {
+        HealthIconSlot.OPP_MAIN -> h.copy(oppIconName = null, oppIconBitmap = null, oppIconImageBitmap = null)
+        HealthIconSlot.OPP_WINNING -> h.copy(oppWinningIconName = null, oppWinningIconBitmap = null, oppWinningIconImageBitmap = null)
+        HealthIconSlot.OPP_LOSING -> h.copy(oppLosingIconName = null, oppLosingIconBitmap = null, oppLosingIconImageBitmap = null)
+        HealthIconSlot.BF_MAIN -> h.copy(bfIconName = null, bfIconBitmap = null, bfIconImageBitmap = null)
+        HealthIconSlot.BF_WINNING -> h.copy(bfWinningIconName = null, bfWinningIconBitmap = null, bfWinningIconImageBitmap = null)
+        HealthIconSlot.BF_LOSING -> h.copy(bfLosingIconName = null, bfLosingIconBitmap = null, bfLosingIconImageBitmap = null)
       }
-      state.copy(customHud = nextHud, statusMessage = "Cleared ${if (isPlayer) "BF" else "Opponent"} health icon")
+      state.copy(customHud = nextHud, statusMessage = "Cleared icon slot")
+    }
+  }
+
+  // Custom Rating Popup Spritesheet PNG + Sparrow XML
+  fun loadRatingPopupSpritesheet(uri: Uri) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "ratings.png"
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          _uiState.update { state ->
+            val cur = state.customHud.customRatingPopup
+            val updated = cur.copy(
+              sheetName = name,
+              bitmap = bitmap,
+              imageBitmap = bitmap.asImageBitmap(),
+              enabled = true,
+            )
+            val msg = if (updated.totalFrames == 0) {
+              "Loaded rating sheet $name. Now load rating Sparrow .xml."
+            } else {
+              "Custom rating popup active: $name"
+            }
+            state.copy(
+              customHud = state.customHud.copy(customRatingPopup = updated, showRatingPopup = true),
+              statusMessage = msg,
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load rating PNG: ${err.localizedMessage ?: "Invalid PNG"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun loadRatingPopupXml(uri: Uri) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "ratings.xml"
+      val result = withContext(Dispatchers.IO) {
+        runCatching {
+          val rawXml = getApplication<Application>().contentResolver.openInputStream(uri)
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: throw IllegalStateException("Could not read rating popup Sparrow XML.")
+          SparrowXmlParser.parseRatingPopup(rawXml).getOrThrow()
+        }
+      }
+      result.fold(
+        onSuccess = { parsed ->
+          _uiState.update { state ->
+            val cur = state.customHud.customRatingPopup
+            val updated = parsed.copy(
+              sheetName = cur.sheetName,
+              xmlName = name,
+              bitmap = cur.bitmap,
+              imageBitmap = cur.imageBitmap,
+              enabled = true,
+            )
+            val msg = if (updated.bitmap == null) {
+              "Parsed ${updated.detectedRatingsCount}/4 ratings & ${updated.detectedDigitsCount}/10 digits. Now load .png."
+            } else {
+              "Custom rating popup active (${updated.detectedRatingsCount}/4 ratings, ${updated.detectedDigitsCount}/10 digits)"
+            }
+            state.copy(
+              customHud = state.customHud.copy(customRatingPopup = updated, showRatingPopup = true),
+              statusMessage = msg,
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Invalid rating XML: ${err.localizedMessage ?: "Parse error"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun toggleRatingPopupEnabled(enabled: Boolean) {
+    _uiState.update { state ->
+      val cur = state.customHud.customRatingPopup
+      state.copy(customHud = state.customHud.copy(customRatingPopup = cur.copy(enabled = enabled)))
+    }
+  }
+
+  fun clearRatingPopup() {
+    _uiState.update { state ->
+      state.copy(
+        customHud = state.customHud.copy(customRatingPopup = CustomRatingPopup()),
+        statusMessage = "Reset rating popup to default text",
+      )
     }
   }
 
@@ -1152,6 +1305,27 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       }.onFailure { err ->
         _uiState.update {
           it.copy(exportState = ExportUiState.Error("JSON export failed: ${err.localizedMessage}"))
+        }
+      }
+    }
+  }
+
+  fun exportEventsJsonToUri(uri: Uri) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) {
+          val evText = MultiEngineChartCodec.exportEventsJson(_uiState.value.chart)
+          getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(evText.toByteArray(Charsets.UTF_8))
+          } ?: throw IllegalStateException("Cannot write events.json destination.")
+        }
+      }.onSuccess {
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Success("Optional events.json saved successfully."))
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Error("events.json export failed: ${err.localizedMessage}"))
         }
       }
     }

@@ -69,12 +69,19 @@
     ctx.restore();
   }
 
-  function drawHealthIcon(ctx, iconImg, cx, cy, size, isLosing, flipX) {
+  function drawHealthIcon(ctx, iconImg, cx, cy, size, isLosing, isWinning, forceSingleFrame, flipX) {
     var w = iconImg.width;
     var h = iconImg.height;
-    var hasTwoFrames = w >= h * 1.75;
-    var sx = hasTwoFrames && isLosing ? Math.floor(w / 2) : 0;
-    var sw = hasTwoFrames ? Math.floor(w / 2) : w;
+    var sx = 0;
+    var sw = w;
+    if (!forceSingleFrame) {
+      var hasThree = w >= h * 2.65;
+      var hasTwo = !hasThree && w >= h * 1.75;
+      var count = hasThree ? 3 : (hasTwo ? 2 : 1);
+      var frameIdx = count === 3 ? (isLosing ? 1 : (isWinning ? 2 : 0)) : (count === 2 ? (isLosing ? 1 : 0) : 0);
+      sw = Math.max(1, Math.floor(w / count));
+      sx = frameIdx * sw;
+    }
     var aspect = sw / Math.max(1, h);
     var drawH = size;
     var drawW = drawH * aspect;
@@ -697,10 +704,28 @@
       var pulse = 1 + 0.16 * Math.max(0, 1 - beatFrac);
       var iconY = barY + barH / 2;
       var oppLosing = hudStats.hp >= 1.6;
+      var oppWinning = hudStats.hp <= 0.4;
       var bfLosing = hudStats.hp <= 0.4;
+      var bfWinning = hudStats.hp >= 1.6;
 
-      if (customHud.oppIcon) {
-        drawHealthIcon(ctx, customHud.oppIcon, splitX - 30 * unitScale, iconY, 64 * unitScale * pulse, oppLosing, false);
+      var oppChosen = oppWinning && customHud.oppWinIcon
+        ? { img: customHud.oppWinIcon, single: true }
+        : (oppLosing && customHud.oppLoseIcon
+          ? { img: customHud.oppLoseIcon, single: true }
+          : (customHud.oppIcon ? { img: customHud.oppIcon, single: false } : null));
+
+      if (oppChosen) {
+        drawHealthIcon(
+          ctx,
+          oppChosen.img,
+          splitX - 30 * unitScale,
+          iconY,
+          64 * unitScale * pulse,
+          oppChosen.single ? false : oppLosing,
+          oppChosen.single ? false : oppWinning,
+          oppChosen.single,
+          false
+        );
       } else {
         var iconR = 22 * unitScale * pulse;
         ctx.beginPath();
@@ -716,8 +741,24 @@
         ctx.fillText(String(chart.player2 || "DAD").slice(0, 3).toUpperCase(), splitX - 24 * unitScale, iconY + 5 * unitScale);
       }
 
-      if (customHud.bfIcon) {
-        drawHealthIcon(ctx, customHud.bfIcon, splitX + 30 * unitScale, iconY, 64 * unitScale * pulse, bfLosing, false);
+      var bfChosen = bfWinning && customHud.bfWinIcon
+        ? { img: customHud.bfWinIcon, single: true }
+        : (bfLosing && customHud.bfLoseIcon
+          ? { img: customHud.bfLoseIcon, single: true }
+          : (customHud.bfIcon ? { img: customHud.bfIcon, single: false } : null));
+
+      if (bfChosen) {
+        drawHealthIcon(
+          ctx,
+          bfChosen.img,
+          splitX + 30 * unitScale,
+          iconY,
+          64 * unitScale * pulse,
+          bfChosen.single ? false : bfLosing,
+          bfChosen.single ? false : bfWinning,
+          bfChosen.single,
+          false
+        );
       } else {
         var bfR = 22 * unitScale * pulse;
         ctx.beginPath();
@@ -745,20 +786,47 @@
       }
       ctx.restore();
 
-      // Hit Rating & Combo Popup
-      if (customHud.showRatingPopup !== false && hudStats.combo > 0 && hudStats.lastHitAgeMs <= 420) {
-        var popFade = Math.max(0, 1 - hudStats.lastHitAgeMs / 420);
-        var popY = height * 0.44 - (hudStats.lastHitAgeMs * 0.04) * unitScale;
-        var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : "#00E5FF";
-        ctx.save();
-        ctx.globalAlpha = popFade;
-        ctx.textAlign = "center";
-        ctx.font = "bold " + Math.round(28 * unitScale) + "px monospace";
-        ctx.fillStyle = "#000000";
-        ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56 + 2, popY + 2);
-        ctx.fillStyle = popColor;
-        ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56, popY);
-        ctx.restore();
+      // Hit Rating & Combo Popup (Custom Spritesheet+XML or Text Fallback)
+      var rp = customHud.ratingPopup;
+      var customRpReady = Boolean(rp && rp.enabled !== false && rp.image && (rp.detectedRatings > 0 || rp.detectedDigits > 0));
+      if (customHud.showRatingPopup !== false && hudStats.combo > 0) {
+        if (customRpReady && hudStats.lastHitAgeMs <= 520) {
+          var age = hudStats.lastHitAgeMs;
+          var pr = Math.max(0, Math.min(1, age / 520));
+          var rpAlpha = Math.max(0, Math.min(1, 1 - Math.max(0, pr - 0.55) / 0.45));
+          var secT = age / 1000;
+          var hopY = (-165 * secT + 310 * secT * secT) * unitScale;
+          var rpCx = width * 0.56;
+          var rpCy = height * 0.44 + hopY;
+          var ratingSub = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(rp, hudStats.ratingLabel, age) : null;
+          if (ratingSub) {
+            drawSparrowSprite(ctx, rp.image, ratingSub, rpCx, rpCy, 156 * unitScale, 0, 1, 1, rpAlpha, false);
+          }
+          if (rp.detectedDigits > 0) {
+            var dStr = String(hudStats.combo).padStart(3, "0");
+            var stepDigit = 34 * unitScale;
+            var startDx = rpCx - ((dStr.length - 1) * stepDigit) / 2;
+            for (var di = 0; di < dStr.length; di++) {
+              var digitSub = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(rp, Number(dStr[di]), age) : null;
+              if (digitSub) {
+                drawSparrowSprite(ctx, rp.image, digitSub, startDx + di * stepDigit, rpCy + 54 * unitScale, 48 * unitScale, 0, 1, 1, rpAlpha, false);
+              }
+            }
+          }
+        } else if (hudStats.lastHitAgeMs <= 420) {
+          var popFade = Math.max(0, 1 - hudStats.lastHitAgeMs / 420);
+          var popY = height * 0.44 - (hudStats.lastHitAgeMs * 0.04) * unitScale;
+          var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : "#00E5FF";
+          ctx.save();
+          ctx.globalAlpha = popFade;
+          ctx.textAlign = "center";
+          ctx.font = "bold " + Math.round(28 * unitScale) + "px monospace";
+          ctx.fillStyle = "#000000";
+          ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56 + 2, popY + 2);
+          ctx.fillStyle = popColor;
+          ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56, popY);
+          ctx.restore();
+        }
       }
     }
 
@@ -808,10 +876,32 @@
     });
   }
 
+  function renderRatingPreview(canvas, ratingPopup) {
+    if (!canvas) return;
+    var ctx = canvas.getContext("2d", { alpha: true });
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!ratingPopup || !ratingPopup.image) return;
+    var samples = [];
+    ["sick", "good", "bad", "shit"].forEach(function (lbl) {
+      var s = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(ratingPopup, lbl, 0) : null;
+      if (s && samples.indexOf(s) < 0) samples.push(s);
+    });
+    [0, 1, 2].forEach(function (d) {
+      var s = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(ratingPopup, d, 0) : null;
+      if (s) samples.push(s);
+    });
+    if (!samples.length) return;
+    var stepX = canvas.width / samples.length;
+    samples.forEach(function (sub, i) {
+      drawSparrowSprite(ctx, ratingPopup.image, sub, stepX * i + stepX / 2, canvas.height / 2, Math.min(stepX * 0.85, canvas.height * 0.78), 0, 1, 1, 1, false);
+    });
+  }
+
   FC.createScrollTimeline = createScrollTimeline;
   FC.evaluateHudStats = evaluateHudStats;
   FC.evaluateSongEvents = evaluateSongEvents;
   FC.renderStageFrame = renderStageFrame;
   FC.renderNoteskinPreview = renderNoteskinPreview;
   FC.renderSplashPreview = renderSplashPreview;
+  FC.renderRatingPreview = renderRatingPreview;
 })(window.FunkinChart = window.FunkinChart || {});

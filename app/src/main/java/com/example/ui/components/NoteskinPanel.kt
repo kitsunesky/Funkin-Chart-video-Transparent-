@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -33,10 +34,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +72,8 @@ import com.example.ui.theme.FnfSurfaceVariant
 import com.example.ui.theme.FnfTextMuted
 import com.example.ui.theme.FnfTextPrimary
 import com.example.ui.theme.FnfYellow
+import com.example.viewmodel.HealthIconSlot
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class HudColorPreset(
@@ -94,15 +104,18 @@ fun NoteskinPanel(
   onPickSplashXml: () -> Unit,
   onToggleSplashEnabled: (Boolean) -> Unit,
   onClearSplash: () -> Unit,
-  onPickOppIcon: () -> Unit,
-  onPickBfIcon: () -> Unit,
-  onClearOppIcon: () -> Unit,
-  onClearBfIcon: () -> Unit,
+  onPickIconSlot: (HealthIconSlot) -> Unit,
+  onClearIconSlot: (HealthIconSlot) -> Unit,
+  onPickRatingPng: () -> Unit,
+  onPickRatingXml: () -> Unit,
+  onToggleRatingPopupEnabled: (Boolean) -> Unit,
+  onClearRatingPopup: () -> Unit,
   onUpdateHudConfig: ((CustomHudConfig) -> CustomHudConfig) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val atlas = noteskin.atlas
   val bmp = noteskin.bitmap
+  val ratingPopup = customHud.customRatingPopup
 
   Column(
     modifier = modifier
@@ -408,100 +421,84 @@ fun NoteskinPanel(
       }
     }
 
-    // 3. Custom Health Icons & 2021 FNF HUD
+    // 3. Custom Health Icons (Neutral / Winning / Losing) & Bar Colors
     Text(
-      text = "CUSTOM HEALTH ICONS & 2021 HUD",
+      text = "CUSTOM HEALTH ICONS & BAR COLORS",
       style = MaterialTheme.typography.titleSmall,
       color = FnfMagenta,
     )
     Text(
-      text = "Supports classic 2-frame icon-dad.png / icon-bf.png (neutral + losing) or square portraits, plus HUD styling.",
+      text = "Supports 2-frame (neutral + losing) or 3-frame (neutral + losing + winning) PNG strips, or separate Winning and Losing icon PNGs.",
       style = MaterialTheme.typography.bodySmall,
       color = FnfTextMuted,
     )
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Button(
-        onClick = onPickOppIcon,
-        colors = ButtonDefaults.buttonColors(containerColor = FnfMagenta),
-        modifier = Modifier
-          .weight(1f)
-          .minimumInteractiveComponentSize()
-          .testTag("load_opp_icon_button"),
-      ) {
-        Icon(Icons.Default.Face, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Opp Icon .png", style = MaterialTheme.typography.labelMedium)
-      }
-
-      Button(
-        onClick = onPickBfIcon,
-        colors = ButtonDefaults.buttonColors(containerColor = FnfCyan),
-        modifier = Modifier
-          .weight(1f)
-          .minimumInteractiveComponentSize()
-          .testTag("load_bf_icon_button"),
-      ) {
-        Icon(Icons.Default.Face, contentDescription = null, tint = FnfBackground, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("BF Icon .png", color = FnfBackground, style = MaterialTheme.typography.labelMedium)
-      }
+    Text("Opponent Icons (P2)", style = MaterialTheme.typography.labelSmall, color = FnfMagenta)
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      HealthIconSlotCard(
+        title = "Opp Main",
+        fileName = customHud.oppIconName,
+        loaded = customHud.oppIconBitmap != null,
+        accentColor = FnfMagenta,
+        testTag = "load_opp_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.OPP_MAIN) },
+        onClear = { onClearIconSlot(HealthIconSlot.OPP_MAIN) },
+        modifier = Modifier.weight(1f),
+      )
+      HealthIconSlotCard(
+        title = "Opp Win",
+        fileName = customHud.oppWinningIconName,
+        loaded = customHud.oppWinningIconBitmap != null,
+        accentColor = FnfLime,
+        testTag = "load_opp_winning_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.OPP_WINNING) },
+        onClear = { onClearIconSlot(HealthIconSlot.OPP_WINNING) },
+        modifier = Modifier.weight(1f),
+      )
+      HealthIconSlotCard(
+        title = "Opp Lose",
+        fileName = customHud.oppLosingIconName,
+        loaded = customHud.oppLosingIconBitmap != null,
+        accentColor = FnfRed,
+        testTag = "load_opp_losing_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.OPP_LOSING) },
+        onClear = { onClearIconSlot(HealthIconSlot.OPP_LOSING) },
+        modifier = Modifier.weight(1f),
+      )
     }
 
-    if (customHud.oppIconImageBitmap != null || customHud.bfIconImageBitmap != null) {
-      Surface(
-        color = FnfSurfaceVariant,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .border(1.dp, FnfBorder, RoundedCornerShape(8.dp)),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(10.dp),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          val oppImg = customHud.oppIconImageBitmap
-          val bfImg = customHud.bfIconImageBitmap
-          if (oppImg != null) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = "Opp: ${customHud.oppIconName ?: "Loaded"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = FnfLime,
-                maxLines = 1,
-              )
-              OutlinedButton(
-                onClick = onClearOppIcon,
-                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
-              ) {
-                Text("Clear Opp", style = MaterialTheme.typography.labelSmall)
-              }
-            }
-          }
-          if (bfImg != null) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = "BF: ${customHud.bfIconName ?: "Loaded"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = FnfCyan,
-                maxLines = 1,
-              )
-              OutlinedButton(
-                onClick = onClearBfIcon,
-                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
-              ) {
-                Text("Clear BF", style = MaterialTheme.typography.labelSmall)
-              }
-            }
-          }
-        }
-      }
+    Text("Player Icons (BF / P1)", style = MaterialTheme.typography.labelSmall, color = FnfCyan)
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      HealthIconSlotCard(
+        title = "BF Main",
+        fileName = customHud.bfIconName,
+        loaded = customHud.bfIconBitmap != null,
+        accentColor = FnfCyan,
+        testTag = "load_bf_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.BF_MAIN) },
+        onClear = { onClearIconSlot(HealthIconSlot.BF_MAIN) },
+        modifier = Modifier.weight(1f),
+      )
+      HealthIconSlotCard(
+        title = "BF Win",
+        fileName = customHud.bfWinningIconName,
+        loaded = customHud.bfWinningIconBitmap != null,
+        accentColor = FnfLime,
+        testTag = "load_bf_winning_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.BF_WINNING) },
+        onClear = { onClearIconSlot(HealthIconSlot.BF_WINNING) },
+        modifier = Modifier.weight(1f),
+      )
+      HealthIconSlotCard(
+        title = "BF Lose",
+        fileName = customHud.bfLosingIconName,
+        loaded = customHud.bfLosingIconBitmap != null,
+        accentColor = FnfRed,
+        testTag = "load_bf_losing_icon_button",
+        onPick = { onPickIconSlot(HealthIconSlot.BF_LOSING) },
+        onClear = { onClearIconSlot(HealthIconSlot.BF_LOSING) },
+        modifier = Modifier.weight(1f),
+      )
     }
 
     Text("Health Bar Color Preset", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
@@ -544,6 +541,166 @@ fun NoteskinPanel(
       }
     }
 
+    CustomBarColorEditor(
+      label = "Custom Opponent Bar Color (Left Fill)",
+      argb = customHud.oppBarColorArgb,
+      testTagPrefix = "opp_bar_color",
+      onColorChange = { nextArgb ->
+        onUpdateHudConfig { it.copy(oppBarColorArgb = nextArgb) }
+      },
+    )
+
+    CustomBarColorEditor(
+      label = "Custom BF Bar Color (Right Fill)",
+      argb = customHud.bfBarColorArgb,
+      testTagPrefix = "bf_bar_color",
+      onColorChange = { nextArgb ->
+        onUpdateHudConfig { it.copy(bfBarColorArgb = nextArgb) }
+      },
+    )
+
+    // 4. Custom Rating Popup (Spritesheet PNG + Sparrow XML)
+    Text(
+      text = "CUSTOM RATING POPUP (SPRITESHEET + XML)",
+      style = MaterialTheme.typography.titleSmall,
+      color = FnfYellow,
+    )
+    Text(
+      text = "Upload spritesheet PNG + Sparrow XML containing sick, good, bad, shit and num0-num9 combo digits.",
+      style = MaterialTheme.typography.bodySmall,
+      color = FnfTextMuted,
+    )
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Button(
+        onClick = onPickRatingPng,
+        colors = ButtonDefaults.buttonColors(containerColor = FnfMagenta),
+        modifier = Modifier
+          .weight(1f)
+          .minimumInteractiveComponentSize()
+          .testTag("load_rating_png_button"),
+      ) {
+        Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Rating .png", style = MaterialTheme.typography.labelMedium)
+      }
+
+      Button(
+        onClick = onPickRatingXml,
+        colors = ButtonDefaults.buttonColors(containerColor = FnfCyan),
+        modifier = Modifier
+          .weight(1f)
+          .minimumInteractiveComponentSize()
+          .testTag("load_rating_xml_button"),
+      ) {
+        Icon(Icons.Default.Code, contentDescription = null, tint = FnfBackground, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Rating .xml", color = FnfBackground, style = MaterialTheme.typography.labelMedium)
+      }
+    }
+
+    Surface(
+      color = FnfSurfaceVariant,
+      shape = RoundedCornerShape(8.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .border(1.dp, FnfBorder, RoundedCornerShape(8.dp)),
+    ) {
+      Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        StatusPairRow(
+          label = "Rating Sheet PNG",
+          value = ratingPopup.sheetName ?: "Built-in text",
+          ok = ratingPopup.bitmap != null,
+        )
+        StatusPairRow(
+          label = "Rating Sparrow XML",
+          value = if (ratingPopup.totalFrames > 0) {
+            "${ratingPopup.xmlName ?: "Loaded"} (${ratingPopup.detectedRatingsCount}/4 ratings, ${ratingPopup.detectedDigitsCount}/10 digits)"
+          } else {
+            "Not loaded"
+          },
+          ok = ratingPopup.detectedRatingsCount > 0 || ratingPopup.detectedDigitsCount > 0,
+        )
+      }
+    }
+
+    val ratingImg = ratingPopup.imageBitmap
+    if (ratingImg != null && (ratingPopup.detectedRatingsCount > 0 || ratingPopup.detectedDigitsCount > 0)) {
+      Surface(
+        color = FnfBackground,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, FnfYellow, RoundedCornerShape(8.dp)),
+      ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("SLICED RATING & COMBO PREVIEW", style = MaterialTheme.typography.labelSmall, color = FnfYellow)
+          Canvas(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(68.dp),
+          ) {
+            drawChecker(size.width, size.height)
+            val samples = listOfNotNull(
+              ratingPopup.frameForRating("sick", 0.0),
+              ratingPopup.frameForRating("good", 0.0),
+              ratingPopup.frameForRating("bad", 0.0),
+              ratingPopup.frameForRating("shit", 0.0),
+              ratingPopup.frameForDigit(0, 0.0),
+              ratingPopup.frameForDigit(1, 0.0),
+              ratingPopup.frameForDigit(2, 0.0),
+            )
+            if (samples.isNotEmpty()) {
+              val cellW = size.width / samples.size
+              val targetH = size.height * 0.76f
+              samples.forEachIndexed { idx, sub ->
+                val maxDim = maxOf(sub.width, sub.height).coerceAtLeast(1).toFloat()
+                val drawW = ((sub.width / maxDim) * targetH).coerceAtMost(cellW * 0.92f)
+                val drawH = (sub.height / sub.width.coerceAtLeast(1).toFloat()) * drawW
+                val cx = cellW * (idx + 0.5f)
+                val cy = size.height * 0.5f
+                val sx = sub.x.coerceIn(0, ratingImg.width - 1)
+                val sy = sub.y.coerceIn(0, ratingImg.height - 1)
+                val sw = sub.width.coerceIn(1, ratingImg.width - sx)
+                val sh = sub.height.coerceIn(1, ratingImg.height - sy)
+                drawImage(
+                  image = ratingImg,
+                  srcOffset = IntOffset(sx, sy),
+                  srcSize = IntSize(sw, sh),
+                  dstOffset = IntOffset((cx - drawW / 2f).roundToInt(), (cy - drawH / 2f).roundToInt()),
+                  dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    ToggleRow(
+      title = "Use Custom Rating Spritesheet",
+      checked = ratingPopup.enabled,
+      onCheckedChange = onToggleRatingPopupEnabled,
+      testTag = "enable_custom_rating_switch",
+    )
+
+    if (ratingPopup.bitmap != null || ratingPopup.totalFrames > 0) {
+      OutlinedButton(
+        onClick = onClearRatingPopup,
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("clear_rating_popup_button"),
+      ) {
+        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Reset to Default Text Popups", style = MaterialTheme.typography.labelMedium)
+      }
+    }
+
     OutlinedTextField(
       value = customHud.customHudTitle,
       onValueChange = { next -> onUpdateHudConfig { it.copy(customHudTitle = next) } },
@@ -577,6 +734,186 @@ fun NoteskinPanel(
       checked = customHud.showRatingPopup,
       onCheckedChange = { checked -> onUpdateHudConfig { it.copy(showRatingPopup = checked) } },
       testTag = "hud_rating_popup_switch",
+    )
+  }
+}
+
+@Composable
+private fun HealthIconSlotCard(
+  title: String,
+  fileName: String?,
+  loaded: Boolean,
+  accentColor: Color,
+  testTag: String,
+  onPick: () -> Unit,
+  onClear: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = FnfSurfaceVariant,
+    shape = RoundedCornerShape(8.dp),
+    modifier = modifier.border(1.dp, if (loaded) accentColor else FnfBorder, RoundedCornerShape(8.dp)),
+  ) {
+    Column(
+      modifier = Modifier.padding(6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Button(
+        onClick = onPick,
+        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag(testTag),
+      ) {
+        Icon(Icons.Default.Face, contentDescription = null, tint = FnfBackground, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(title, color = FnfBackground, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+      }
+      Text(
+        text = if (loaded) (fileName ?: "Loaded") else "Default",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (loaded) FnfLime else FnfTextMuted,
+        maxLines = 1,
+      )
+      if (loaded) {
+        OutlinedButton(
+          onClick = onClear,
+          modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
+        ) {
+          Text("Clear", style = MaterialTheme.typography.labelSmall)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CustomBarColorEditor(
+  label: String,
+  argb: Int,
+  testTagPrefix: String,
+  onColorChange: (Int) -> Unit,
+) {
+  val r = (argb ushr 16) and 0xFF
+  val g = (argb ushr 8) and 0xFF
+  val b = argb and 0xFF
+  val canonicalHex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+  var hexText by remember(argb) { mutableStateOf(canonicalHex) }
+
+  LaunchedEffect(canonicalHex) {
+    hexText = canonicalHex
+  }
+
+  Surface(
+    color = FnfSurfaceVariant,
+    shape = RoundedCornerShape(8.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(1.dp, FnfBorder, RoundedCornerShape(8.dp)),
+  ) {
+    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(22.dp)
+              .background(Color(argb), RoundedCornerShape(4.dp))
+              .border(1.dp, FnfTextPrimary, RoundedCornerShape(4.dp)),
+          )
+          Text(label, style = MaterialTheme.typography.labelSmall, color = FnfTextPrimary)
+        }
+        Text(canonicalHex, style = MaterialTheme.typography.labelSmall, color = FnfCyan)
+      }
+
+      OutlinedTextField(
+        value = hexText,
+        onValueChange = { raw ->
+          hexText = raw
+          val clean = raw.trim().removePrefix("#").uppercase(Locale.US)
+          if (clean.length == 6 && clean.all { it in '0'..'9' || it in 'A'..'F' }) {
+            val parsedRgb = clean.toIntOrNull(16)
+            if (parsedRgb != null) {
+              onColorChange((0xFF shl 24) or parsedRgb)
+            }
+          }
+        },
+        label = { Text("Hex (#RRGGBB)") },
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = FnfCyan,
+          unfocusedBorderColor = FnfBorder,
+          focusedTextColor = FnfTextPrimary,
+          unfocusedTextColor = FnfTextPrimary,
+          focusedLabelColor = FnfCyan,
+          unfocusedLabelColor = FnfTextMuted,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("${testTagPrefix}_hex_input"),
+      )
+
+      ChannelSliderRow(
+        channel = "R",
+        value = r,
+        trackColor = Color(0xFFFF4D6D),
+        onValueChange = { nr -> onColorChange((0xFF shl 24) or (nr shl 16) or (g shl 8) or b) },
+      )
+      ChannelSliderRow(
+        channel = "G",
+        value = g,
+        trackColor = Color(0xFF42F56C),
+        onValueChange = { ng -> onColorChange((0xFF shl 24) or (r shl 16) or (ng shl 8) or b) },
+      )
+      ChannelSliderRow(
+        channel = "B",
+        value = b,
+        trackColor = Color(0xFF31B0D1),
+        onValueChange = { nb -> onColorChange((0xFF shl 24) or (r shl 16) or (g shl 8) or nb) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun ChannelSliderRow(
+  channel: String,
+  value: Int,
+  trackColor: Color,
+  onValueChange: (Int) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = "$channel ${value.toString().padStart(3, ' ')}",
+      style = MaterialTheme.typography.labelSmall,
+      color = FnfTextMuted,
+      modifier = Modifier.width(42.dp),
+    )
+    Slider(
+      value = value.toFloat(),
+      onValueChange = { onValueChange(it.roundToInt().coerceIn(0, 255)) },
+      valueRange = 0f..255f,
+      colors = SliderDefaults.colors(
+        thumbColor = trackColor,
+        activeTrackColor = trackColor,
+        inactiveTrackColor = FnfBackground,
+      ),
+      modifier = Modifier
+        .weight(1f)
+        .height(24.dp),
     )
   }
 }

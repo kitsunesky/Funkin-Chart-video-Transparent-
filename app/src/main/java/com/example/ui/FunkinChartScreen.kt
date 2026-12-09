@@ -85,6 +85,7 @@ import com.example.ui.theme.FnfTextPrimary
 import com.example.ui.theme.FnfYellow
 import com.example.viewmodel.ChartEditorViewModel
 import com.example.viewmodel.EditorUiState
+import com.example.viewmodel.HealthIconSlot
 import java.util.Locale
 import kotlin.math.floor
 
@@ -96,6 +97,7 @@ fun FunkinChartScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
   var pendingZipAfterWebm by remember { mutableStateOf(false) }
+  var pendingIconSlot by remember { mutableStateOf(HealthIconSlot.OPP_MAIN) }
 
   LaunchedEffect(state.statusMessage) {
     val msg = state.statusMessage
@@ -108,6 +110,11 @@ fun FunkinChartScreen(
   val jsonImportLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
     onResult = { uri: Uri? -> uri?.let { viewModel.importPsychJson(it) } },
+  )
+
+  val eventsJsonImportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.importEventsJson(it) } },
   )
 
   val audioImportLauncher = rememberLauncherForActivityResult(
@@ -135,14 +142,19 @@ fun FunkinChartScreen(
     onResult = { uri: Uri? -> uri?.let { viewModel.loadSplashXml(it) } },
   )
 
-  val oppIconLauncher = rememberLauncherForActivityResult(
+  val iconSlotLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
-    onResult = { uri: Uri? -> uri?.let { viewModel.loadHealthIcon(it, isPlayer = false) } },
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadHealthIconSlot(it, pendingIconSlot) } },
   )
 
-  val bfIconLauncher = rememberLauncherForActivityResult(
+  val ratingPngLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
-    onResult = { uri: Uri? -> uri?.let { viewModel.loadHealthIcon(it, isPlayer = true) } },
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadRatingPopupSpritesheet(it) } },
+  )
+
+  val ratingXmlLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadRatingPopupXml(it) } },
   )
 
   val zipCreateLauncher = rememberLauncherForActivityResult(
@@ -174,6 +186,11 @@ fun FunkinChartScreen(
   val jsonExportLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/json"),
     onResult = { uri: Uri? -> uri?.let { viewModel.exportPsychJsonToUri(it) } },
+  )
+
+  val eventsJsonExportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+    onResult = { uri: Uri? -> uri?.let { viewModel.exportEventsJsonToUri(it) } },
   )
 
   val vsliceMetaImportLauncher = rememberLauncherForActivityResult(
@@ -292,17 +309,25 @@ fun FunkinChartScreen(
               viewModel = viewModel,
               onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              onImportEventsJson = { eventsJsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onPickSplashPng = { splashPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickSplashXml = { splashXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
-              onPickOppIcon = { oppIconLauncher.launch(arrayOf("image/png", "image/*")) },
-              onPickBfIcon = { bfIconLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickIconSlot = { slot ->
+                pendingIconSlot = slot
+                iconSlotLauncher.launch(arrayOf("image/png", "image/*"))
+              },
+              onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
                 val suffix = if (state.exportTargetEngine == FnfEngineFormat.V_SLICE) "-chart.json" else ".json"
                 jsonExportLauncher.launch("${safe}$suffix")
+              },
+              onExportEventsJson = {
+                eventsJsonExportLauncher.launch("events.json")
               },
               onExportVSliceMeta = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -358,17 +383,25 @@ fun FunkinChartScreen(
               viewModel = viewModel,
               onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+              onImportEventsJson = { eventsJsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onPickNoteskinPng = { noteskinPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickNoteskinXml = { noteskinXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onPickSplashPng = { splashPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickSplashXml = { splashXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
-              onPickOppIcon = { oppIconLauncher.launch(arrayOf("image/png", "image/*")) },
-              onPickBfIcon = { bfIconLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickIconSlot = { slot ->
+                pendingIconSlot = slot
+                iconSlotLauncher.launch(arrayOf("image/png", "image/*"))
+              },
+              onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
+              onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
                 val suffix = if (state.exportTargetEngine == FnfEngineFormat.V_SLICE) "-chart.json" else ".json"
                 jsonExportLauncher.launch("${safe}$suffix")
+              },
+              onExportEventsJson = {
+                eventsJsonExportLauncher.launch("events.json")
               },
               onExportVSliceMeta = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -598,14 +631,17 @@ private fun WorkspacePane(
   viewModel: ChartEditorViewModel,
   onImportAudio: () -> Unit,
   onImportVSliceMeta: () -> Unit,
+  onImportEventsJson: () -> Unit,
   onPickNoteskinPng: () -> Unit,
   onPickNoteskinXml: () -> Unit,
   onPickSplashPng: () -> Unit,
   onPickSplashXml: () -> Unit,
-  onPickOppIcon: () -> Unit,
-  onPickBfIcon: () -> Unit,
+  onPickIconSlot: (HealthIconSlot) -> Unit,
+  onPickRatingPng: () -> Unit,
+  onPickRatingXml: () -> Unit,
   onDownloadVideo: () -> Unit,
   onExportJson: () -> Unit,
+  onExportEventsJson: () -> Unit,
   onExportVSliceMeta: () -> Unit,
   onExportLua: () -> Unit,
   modifier: Modifier = Modifier,
@@ -683,6 +719,7 @@ private fun WorkspacePane(
         onSelectEvent = viewModel::selectSongEvent,
         onAddPreset = viewModel::addSongEventPreset,
         onAddBlank = viewModel::addBlankSongEvent,
+        onImportEventsJson = onImportEventsJson,
         onUpdateEvent = viewModel::updateSongEvent,
         onDeleteEvent = viewModel::deleteSongEvent,
         modifier = Modifier.weight(1f),
@@ -701,10 +738,12 @@ private fun WorkspacePane(
         onPickSplashXml = onPickSplashXml,
         onToggleSplashEnabled = viewModel::toggleCustomSplashEnabled,
         onClearSplash = viewModel::clearCustomSplash,
-        onPickOppIcon = onPickOppIcon,
-        onPickBfIcon = onPickBfIcon,
-        onClearOppIcon = { viewModel.clearHealthIcon(isPlayer = false) },
-        onClearBfIcon = { viewModel.clearHealthIcon(isPlayer = true) },
+        onPickIconSlot = onPickIconSlot,
+        onClearIconSlot = viewModel::clearHealthIconSlot,
+        onPickRatingPng = onPickRatingPng,
+        onPickRatingXml = onPickRatingXml,
+        onToggleRatingPopupEnabled = viewModel::toggleRatingPopupEnabled,
+        onClearRatingPopup = viewModel::clearRatingPopup,
         onUpdateHudConfig = viewModel::updateHudConfig,
         modifier = Modifier.weight(1f),
       )
@@ -767,6 +806,7 @@ private fun WorkspacePane(
         onDownloadVideo = onDownloadVideo,
         onCancelExport = viewModel::cancelExport,
         onExportJson = onExportJson,
+        onExportEventsJson = onExportEventsJson,
         onExportVSliceMetadata = onExportVSliceMeta,
         onExportLua = onExportLua,
         modifier = Modifier.weight(1f),
