@@ -86,6 +86,7 @@ enum class FnfEventPreset(val eventName: String, val defaultVal1: String, val de
   CAMERA_FLASH("Camera Flash", "1.0", "FFFFFF"),
   SCREEN_SHAKE("Screen Shake", "0.02", "0.35"),
   CHANGE_CHARACTER("Change Character", "dad", "pico"),
+  CHANGE_ICON("Change Icon", "opp", "alt"),
   SET_GF_SPEED("Set GF Speed", "2", ""),
 }
 
@@ -270,6 +271,18 @@ enum class ModchartEasing(val label: String, val psychLuaName: String) {
   BOUNCE_OUT("BounceOut", "bounceOut"),
 }
 
+enum class ScrollOverrideMode(val label: String) {
+  INHERIT("Inherit"),
+  UPSCROLL("Upscroll"),
+  DOWNSCROLL("Downscroll"),
+}
+
+enum class MiddlescrollOverrideMode(val label: String) {
+  INHERIT("Inherit"),
+  MIDDLESCROLL("Middlescroll"),
+  SIDESCROLL("Sidescroll"),
+}
+
 enum class ModchartBehavior(val label: String) {
   KEYFRAME_EASE("Keyframe Ease"),
   STEP_INSTANT("Step Instant"),
@@ -303,12 +316,18 @@ data class ModchartEvent(
   val noteAlpha: Float = 1f,
   val notesVisible: Boolean = true,
   val strumsVisible: Boolean = true,
+  /** When true, BF lanes (4..7) mirror Opp lanes (0..3) symmetrically on X & angle. */
+  val mutualMirror: Boolean = false,
+  val scrollMode: ScrollOverrideMode = ScrollOverrideMode.INHERIT,
+  val middlescrollMode: MiddlescrollOverrideMode = MiddlescrollOverrideMode.INHERIT,
 ) {
   fun matchesLane(lane: Int): Boolean =
-    if (targetLanes.isNotEmpty()) lane in targetLanes else target.matchesLane(lane)
+    if (mutualMirror) true
+    else if (targetLanes.isNotEmpty()) lane in targetLanes else target.matchesLane(lane)
 
   fun effectiveLanes(): Set<Int> =
-    if (targetLanes.isNotEmpty()) targetLanes else (0..7).filter { target.matchesLane(it) }.toSet()
+    if (mutualMirror) (0..7).toSet()
+    else if (targetLanes.isNotEmpty()) targetLanes else (0..7).filter { target.matchesLane(it) }.toSet()
 }
 
 data class LaneTransform(

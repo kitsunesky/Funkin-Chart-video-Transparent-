@@ -218,6 +218,13 @@ fun EventsPanel(
               modifier = Modifier.weight(1f),
             )
           }
+          if (selected.eventName.lowercase().contains("icon")) {
+            Text(
+              text = "V1: opp | bf | both   •   V2: alt | default | pico / mom / spooky / senpai / tankman / gf",
+              style = MaterialTheme.typography.labelSmall,
+              color = FnfYellow,
+            )
+          }
           Button(
             onClick = { onUpdateEvent(selected.copy(timeMs = currentTimeMs)) },
             colors = ButtonDefaults.buttonColors(containerColor = FnfCyan),

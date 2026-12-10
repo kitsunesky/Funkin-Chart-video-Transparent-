@@ -93,9 +93,19 @@ enum class HealthIconSlot {
   OPP_MAIN,
   OPP_WINNING,
   OPP_LOSING,
+  OPP_ALT,
   BF_MAIN,
   BF_WINNING,
   BF_LOSING,
+  BF_ALT,
+}
+
+enum class RatingPopupSlot(val label: String) {
+  SICK("Sick"),
+  GOOD("Good"),
+  BAD("Bad"),
+  SHIT("Shit"),
+  MISS("Miss"),
 }
 
 class ChartEditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -979,9 +989,11 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
         HealthIconSlot.OPP_MAIN -> "icon-dad.png"
         HealthIconSlot.OPP_WINNING -> "icon-dad-win.png"
         HealthIconSlot.OPP_LOSING -> "icon-dad-lose.png"
+        HealthIconSlot.OPP_ALT -> "icon-dad-alt.png"
         HealthIconSlot.BF_MAIN -> "icon-bf.png"
         HealthIconSlot.BF_WINNING -> "icon-bf-win.png"
         HealthIconSlot.BF_LOSING -> "icon-bf-lose.png"
+        HealthIconSlot.BF_ALT -> "icon-bf-alt.png"
       }
       val name = resolveDisplayName(uri) ?: fallback
       val result = decodeArgbBitmap(uri)
@@ -994,9 +1006,11 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
               HealthIconSlot.OPP_MAIN -> h.copy(oppIconName = name, oppIconBitmap = bitmap, oppIconImageBitmap = imgBmp)
               HealthIconSlot.OPP_WINNING -> h.copy(oppWinningIconName = name, oppWinningIconBitmap = bitmap, oppWinningIconImageBitmap = imgBmp)
               HealthIconSlot.OPP_LOSING -> h.copy(oppLosingIconName = name, oppLosingIconBitmap = bitmap, oppLosingIconImageBitmap = imgBmp)
+              HealthIconSlot.OPP_ALT -> h.copy(oppAltIconName = name, oppAltIconBitmap = bitmap, oppAltIconImageBitmap = imgBmp)
               HealthIconSlot.BF_MAIN -> h.copy(bfIconName = name, bfIconBitmap = bitmap, bfIconImageBitmap = imgBmp)
               HealthIconSlot.BF_WINNING -> h.copy(bfWinningIconName = name, bfWinningIconBitmap = bitmap, bfWinningIconImageBitmap = imgBmp)
               HealthIconSlot.BF_LOSING -> h.copy(bfLosingIconName = name, bfLosingIconBitmap = bitmap, bfLosingIconImageBitmap = imgBmp)
+              HealthIconSlot.BF_ALT -> h.copy(bfAltIconName = name, bfAltIconBitmap = bitmap, bfAltIconImageBitmap = imgBmp)
             }
             state.copy(
               customHud = nextHud,
@@ -1020,11 +1034,109 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
         HealthIconSlot.OPP_MAIN -> h.copy(oppIconName = null, oppIconBitmap = null, oppIconImageBitmap = null)
         HealthIconSlot.OPP_WINNING -> h.copy(oppWinningIconName = null, oppWinningIconBitmap = null, oppWinningIconImageBitmap = null)
         HealthIconSlot.OPP_LOSING -> h.copy(oppLosingIconName = null, oppLosingIconBitmap = null, oppLosingIconImageBitmap = null)
+        HealthIconSlot.OPP_ALT -> h.copy(oppAltIconName = null, oppAltIconBitmap = null, oppAltIconImageBitmap = null)
         HealthIconSlot.BF_MAIN -> h.copy(bfIconName = null, bfIconBitmap = null, bfIconImageBitmap = null)
         HealthIconSlot.BF_WINNING -> h.copy(bfWinningIconName = null, bfWinningIconBitmap = null, bfWinningIconImageBitmap = null)
         HealthIconSlot.BF_LOSING -> h.copy(bfLosingIconName = null, bfLosingIconBitmap = null, bfLosingIconImageBitmap = null)
+        HealthIconSlot.BF_ALT -> h.copy(bfAltIconName = null, bfAltIconBitmap = null, bfAltIconImageBitmap = null)
       }
       state.copy(customHud = nextHud, statusMessage = "Cleared icon slot")
+    }
+  }
+
+  // Individual PNGs per Rating Popup (Sick, Good, Bad, Shit, Miss) & Score/Combo Digits (0..9)
+  fun loadRatingPopupSlot(uri: Uri, slot: RatingPopupSlot) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "${slot.name.lowercase()}.png"
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          val imgBmp = bitmap.asImageBitmap()
+          _uiState.update { state ->
+            val cur = state.customHud.customRatingPopup
+            val updated = when (slot) {
+              RatingPopupSlot.SICK -> cur.copy(sickPngName = name, sickPngBitmap = bitmap, sickPngImageBitmap = imgBmp, enabled = true)
+              RatingPopupSlot.GOOD -> cur.copy(goodPngName = name, goodPngBitmap = bitmap, goodPngImageBitmap = imgBmp, enabled = true)
+              RatingPopupSlot.BAD -> cur.copy(badPngName = name, badPngBitmap = bitmap, badPngImageBitmap = imgBmp, enabled = true)
+              RatingPopupSlot.SHIT -> cur.copy(shitPngName = name, shitPngBitmap = bitmap, shitPngImageBitmap = imgBmp, enabled = true)
+              RatingPopupSlot.MISS -> cur.copy(missPngName = name, missPngBitmap = bitmap, missPngImageBitmap = imgBmp, enabled = true)
+            }
+            state.copy(
+              customHud = state.customHud.copy(customRatingPopup = updated, showRatingPopup = true),
+              statusMessage = "Loaded ${slot.label} popup PNG: $name",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load ${slot.label} PNG: ${err.localizedMessage ?: "Invalid PNG"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun clearRatingPopupSlot(slot: RatingPopupSlot) {
+    _uiState.update { state ->
+      val cur = state.customHud.customRatingPopup
+      val updated = when (slot) {
+        RatingPopupSlot.SICK -> cur.copy(sickPngName = null, sickPngBitmap = null, sickPngImageBitmap = null)
+        RatingPopupSlot.GOOD -> cur.copy(goodPngName = null, goodPngBitmap = null, goodPngImageBitmap = null)
+        RatingPopupSlot.BAD -> cur.copy(badPngName = null, badPngBitmap = null, badPngImageBitmap = null)
+        RatingPopupSlot.SHIT -> cur.copy(shitPngName = null, shitPngBitmap = null, shitPngImageBitmap = null)
+        RatingPopupSlot.MISS -> cur.copy(missPngName = null, missPngBitmap = null, missPngImageBitmap = null)
+      }
+      state.copy(
+        customHud = state.customHud.copy(customRatingPopup = updated),
+        statusMessage = "Cleared ${slot.label} popup PNG",
+      )
+    }
+  }
+
+  fun loadScoreDigitPng(uri: Uri, digit: Int) {
+    if (digit !in 0..9) return
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "num$digit.png"
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          val imgBmp = bitmap.asImageBitmap()
+          _uiState.update { state ->
+            val cur = state.customHud.customRatingPopup
+            val updated = cur.copy(
+              digitPngNames = cur.digitPngNames + (digit to name),
+              digitPngBitmaps = cur.digitPngBitmaps + (digit to bitmap),
+              digitPngImageBitmaps = cur.digitPngImageBitmaps + (digit to imgBmp),
+              enabled = true,
+            )
+            state.copy(
+              customHud = state.customHud.copy(customRatingPopup = updated, showRatingPopup = true),
+              statusMessage = "Loaded score digit $digit PNG: $name",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load digit $digit PNG: ${err.localizedMessage ?: "Invalid PNG"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun clearScoreDigitPng(digit: Int) {
+    if (digit !in 0..9) return
+    _uiState.update { state ->
+      val cur = state.customHud.customRatingPopup
+      val updated = cur.copy(
+        digitPngNames = cur.digitPngNames - digit,
+        digitPngBitmaps = cur.digitPngBitmaps - digit,
+        digitPngImageBitmaps = cur.digitPngImageBitmaps - digit,
+      )
+      state.copy(
+        customHud = state.customHud.copy(customRatingPopup = updated),
+        statusMessage = "Cleared digit $digit PNG",
+      )
     }
   }
 
@@ -1085,11 +1197,29 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
               bitmap = cur.bitmap,
               imageBitmap = cur.imageBitmap,
               enabled = true,
+              sickPngName = cur.sickPngName,
+              sickPngBitmap = cur.sickPngBitmap,
+              sickPngImageBitmap = cur.sickPngImageBitmap,
+              goodPngName = cur.goodPngName,
+              goodPngBitmap = cur.goodPngBitmap,
+              goodPngImageBitmap = cur.goodPngImageBitmap,
+              badPngName = cur.badPngName,
+              badPngBitmap = cur.badPngBitmap,
+              badPngImageBitmap = cur.badPngImageBitmap,
+              shitPngName = cur.shitPngName,
+              shitPngBitmap = cur.shitPngBitmap,
+              shitPngImageBitmap = cur.shitPngImageBitmap,
+              missPngName = cur.missPngName,
+              missPngBitmap = cur.missPngBitmap,
+              missPngImageBitmap = cur.missPngImageBitmap,
+              digitPngNames = cur.digitPngNames,
+              digitPngBitmaps = cur.digitPngBitmaps,
+              digitPngImageBitmaps = cur.digitPngImageBitmaps,
             )
             val msg = if (updated.bitmap == null) {
-              "Parsed ${updated.detectedRatingsCount}/4 ratings & ${updated.detectedDigitsCount}/10 digits. Now load .png."
+              "Parsed ${updated.detectedRatingsCount}/5 ratings & ${updated.detectedDigitsCount}/10 digits. Now load .png."
             } else {
-              "Custom rating popup active (${updated.detectedRatingsCount}/4 ratings, ${updated.detectedDigitsCount}/10 digits)"
+              "Custom rating popup active (${updated.detectedRatingsCount}/5 ratings, ${updated.detectedDigitsCount}/10 digits)"
             }
             state.copy(
               customHud = state.customHud.copy(customRatingPopup = updated, showRatingPopup = true),
@@ -1117,7 +1247,7 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update { state ->
       state.copy(
         customHud = state.customHud.copy(customRatingPopup = CustomRatingPopup()),
-        statusMessage = "Reset rating popup to default text",
+        statusMessage = "Reset rating popups and score digits to default",
       )
     }
   }

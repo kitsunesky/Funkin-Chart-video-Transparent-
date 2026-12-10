@@ -212,7 +212,8 @@
     var sick = findAnim(grouped, normalized, ["sick", "rating sick", "judgement sick", "marvelous"]);
     var good = findAnim(grouped, normalized, ["good", "rating good", "judgement good"]);
     var bad = findAnim(grouped, normalized, ["bad", "rating bad", "judgement bad"]);
-    var shit = findAnim(grouped, normalized, ["shit", "rating shit", "judgement shit", "miss", "awful"]);
+    var shit = findAnim(grouped, normalized, ["shit", "rating shit", "judgement shit", "awful"]);
+    var miss = findAnim(grouped, normalized, ["miss", "rating miss", "judgement miss", "note miss"]);
 
     var digits = {};
     var detectedDigits = 0;
@@ -243,12 +244,13 @@
       }
     }
 
-    var detectedRatings = [sick, good, bad, shit].filter(function (arr) { return arr.length > 0; }).length;
+    var detectedRatings = [sick, good, bad, shit, miss].filter(function (arr) { return arr.length > 0; }).length;
     return {
       sick: sick,
       good: good,
       bad: bad,
       shit: shit,
+      miss: miss,
       digits: digits,
       detectedRatings: detectedRatings,
       detectedDigits: detectedDigits,
@@ -259,14 +261,16 @@
   function ratingFrameForLabel(ratingPopup, label, ageMs) {
     if (!ratingPopup) return null;
     var key = String(label || "").toLowerCase();
-    var preferred = key.indexOf("sick") >= 0 || key.indexOf("ready") >= 0
-      ? ratingPopup.sick
-      : (key.indexOf("good") >= 0
-        ? ratingPopup.good
-        : (key.indexOf("bad") >= 0 ? ratingPopup.bad : ratingPopup.shit));
+    var preferred = key.indexOf("miss") >= 0
+      ? (ratingPopup.miss && ratingPopup.miss.length ? ratingPopup.miss : ratingPopup.shit)
+      : (key.indexOf("sick") >= 0 || key.indexOf("ready") >= 0
+        ? ratingPopup.sick
+        : (key.indexOf("good") >= 0
+          ? ratingPopup.good
+          : (key.indexOf("bad") >= 0 ? ratingPopup.bad : ratingPopup.shit)));
     var frames = preferred && preferred.length
       ? preferred
-      : [ratingPopup.sick, ratingPopup.good, ratingPopup.bad, ratingPopup.shit].find(function (arr) { return arr && arr.length; }) || [];
+      : [ratingPopup.sick, ratingPopup.good, ratingPopup.bad, ratingPopup.shit, ratingPopup.miss].find(function (arr) { return arr && arr.length; }) || [];
     return frameAt(frames, Math.max(0, ageMs || 0), 24);
   }
 

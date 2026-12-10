@@ -153,11 +153,13 @@ fun FnfStageCanvas(
       val noteRadius = 46f * unitScale
       val spriteTargetPx = 108f * unitScale
       val laneSpacing = 112f * unitScale
-      val strumY = if (downscroll) h - 102f * unitScale else 92f * unitScale
-      val scrollSign = if (downscroll) -1f else 1f
+      val currentStep = chart.timeToStep(currentTimeMs)
+      val layoutState = ModchartEngine.evaluateLayoutState(currentStep, downscroll, middlescroll, events)
+      val effDownscroll = layoutState.downscroll
+      val strumY = (92f * unitScale) + ((h - 102f * unitScale) - (92f * unitScale)) * layoutState.downscrollBlend
+      val scrollSign = if (effDownscroll) -1f else 1f
       val minPxPerMs = (0.45f * scrollTimeline.speedAt(currentTimeMs).toFloat().coerceAtLeast(0.35f) * unitScale).coerceAtLeast(0.15f)
 
-      val currentStep = chart.timeToStep(currentTimeMs)
       val skinImg = if (noteskin?.isReady == true) noteskin.imageBitmap else null
       val splashImg = if (customSplash?.isReady == true) customSplash.imageBitmap else null
 
@@ -171,11 +173,11 @@ fun FnfStageCanvas(
           if (lane < 4 && !showOpponent) continue
           if (lane >= 4 && !showPlayer) continue
 
-          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
             lane = lane,
             width = w,
             laneSpacing = laneSpacing,
-            middlescroll = middlescroll,
+            middlescrollBlend = layoutState.middlescrollBlend,
             showOpponent = showOpponent,
             showPlayer = showPlayer,
           )
@@ -263,11 +265,11 @@ fun FnfStageCanvas(
           }
           if (!songEffects.notesVisible[note.lane]) continue
 
-          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+          val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
             lane = note.lane,
             width = w,
             laneSpacing = laneSpacing,
-            middlescroll = middlescroll,
+            middlescrollBlend = layoutState.middlescrollBlend,
             showOpponent = showOpponent,
             showPlayer = showPlayer,
           )
@@ -304,8 +306,8 @@ fun FnfStageCanvas(
               val halfW = holdW / 2f
               val rawEndH = if (endSub != null) (endSub.height.toFloat() / endSub.width.coerceAtLeast(1)) * holdW else 0f
               val endCapH = minOf(rawEndH, totalSpan)
-              val bodyTop = if (downscroll) topY + endCapH else topY
-              val bodyBottom = if (downscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
+              val bodyTop = if (effDownscroll) topY + endCapH else topY
+              val bodyBottom = if (effDownscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
 
               if (bodyBottom > bodyTop + 1f) {
                 drawImage(
@@ -321,9 +323,9 @@ fun FnfStageCanvas(
 
               if (endSub != null && endCapH > 1f) {
                 val capHInt = endCapH.roundToInt().coerceAtLeast(1)
-                val capTop = if (downscroll) topY else bottomY - endCapH
+                val capTop = if (effDownscroll) topY else bottomY - endCapH
                 withTransform({
-                  if (downscroll) {
+                  if (effDownscroll) {
                     scale(1f, -1f, Offset(noteX, capTop + endCapH / 2f))
                   }
                 }) {
@@ -414,11 +416,11 @@ fun FnfStageCanvas(
             val splash = StageEvaluator.evaluateLaneSplash(lane, allNotes, currentTimeMs)
             if (!splash.active) continue
 
-            val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+            val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
               lane = lane,
               width = w,
               laneSpacing = laneSpacing,
-              middlescroll = middlescroll,
+              middlescrollBlend = layoutState.middlescrollBlend,
               showOpponent = showOpponent,
               showPlayer = showPlayer,
             )
@@ -485,12 +487,13 @@ fun FnfStageCanvas(
 
       // 4. Optional Custom 2021 FNF Health Bar, Icons & Time Bar
       if (showHealthBar && hudStats != null) {
-        val oppColor = Color(customHud.oppBarColorArgb)
-        val bfColor = Color(customHud.bfBarColorArgb)
-        val barW = (w * 0.48f).coerceAtMost(560f * unitScale).coerceAtLeast(180f)
-        val barH = 14f * unitScale
+        val oppColor = Color(StageEvaluator.resolveCharacterColorArgb(songEffects.oppIconOverride, customHud.oppBarColorArgb))
+        val bfColor = Color(StageEvaluator.resolveCharacterColorArgb(songEffects.bfIconOverride, customHud.bfBarColorArgb))
+        val baseBarW = (w * 0.48f).coerceAtMost(560f * unitScale).coerceAtLeast(180f)
+        val barW = (baseBarW * customHud.healthBarLengthScale.coerceIn(0.35f, 1.85f)).coerceIn(80f, w * 0.94f)
+        val barH = 14f * unitScale * customHud.healthBarHeightScale.coerceIn(0.5f, 2.2f)
         val centerX = w / 2f
-        val barY = if (downscroll) 38f * unitScale else h - 42f * unitScale
+        val barY = if (effDownscroll) 38f * unitScale else h - 46f * unitScale
         val left = centerX - barW / 2f
         val oppRatio = (1f - hudStats.hp / 2f).coerceIn(0.03f, 0.97f)
         val oppW = barW * oppRatio
@@ -502,7 +505,7 @@ fun FnfStageCanvas(
           val tbW = (w * 0.28f).coerceAtMost(300f * unitScale).coerceAtLeast(120f)
           val tbH = 10f * unitScale
           val tbLeft = centerX - tbW / 2f
-          val tbY = if (downscroll) h - 22f * unitScale else 26f * unitScale
+          val tbY = if (effDownscroll) h - 22f * unitScale else 26f * unitScale
           drawRoundRect(
             color = Color.Black.copy(alpha = 0.8f),
             topLeft = Offset(tbLeft - 2f * unitScale, tbY - 2f * unitScale),
@@ -526,11 +529,15 @@ fun FnfStageCanvas(
         drawRect(color = oppColor, topLeft = Offset(left, barY), size = Size(oppW, barH))
         drawRect(color = bfColor, topLeft = Offset(splitX, barY), size = Size(barW - oppW, barH))
 
-        val beatMs = FnfChart.beatCrochetMs(chart.effectiveBpmAt(currentTimeMs))
-        val beatFrac = ((currentTimeMs % beatMs) / beatMs).toFloat()
-        val pulse = 1f + 0.16f * (1f - beatFrac).coerceIn(0f, 1f)
+        val bop = StageEvaluator.computeIconBop(
+          timeMs = currentTimeMs,
+          effectiveBpm = chart.effectiveBpmAt(currentTimeMs),
+          hud = customHud,
+        )
         val iconY = barY + barH / 2f
-        val iconTarget = 44f * unitScale * pulse
+        val iconScaleMult = customHud.iconSizeScale.coerceIn(0.45f, 2.4f)
+        val iconTarget = 44f * unitScale * iconScaleMult * bop.scale
+        val iconGap = 20f * unitScale * iconScaleMult.coerceAtLeast(0.8f)
 
         val oppLosing = hudStats.hp >= 1.6f
         val oppWinning = hudStats.hp <= 0.4f
@@ -538,51 +545,85 @@ fun FnfStageCanvas(
         val bfWinning = hudStats.hp >= 1.6f
 
         val oppChosen = when {
+          songEffects.oppIconOverride != null && customHud.oppAltIconImageBitmap != null ->
+            customHud.oppAltIconImageBitmap to true
           oppWinning && customHud.oppWinningIconImageBitmap != null -> customHud.oppWinningIconImageBitmap to true
           oppLosing && customHud.oppLosingIconImageBitmap != null -> customHud.oppLosingIconImageBitmap to true
           else -> customHud.oppIconImageBitmap to false
         }
-        if (oppChosen.first != null) {
-          drawHealthIconCompose(
-            img = oppChosen.first!!,
-            cx = splitX - 20f * unitScale,
-            cy = iconY,
-            targetSize = iconTarget,
-            isLosing = if (oppChosen.second) false else oppLosing,
-            isWinning = if (oppChosen.second) false else oppWinning,
-            forceSingleFrame = oppChosen.second,
-          )
-        } else {
-          val iconR = 16f * unitScale * pulse
-          drawCircle(color = oppColor, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY))
-          drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX - 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        val oppCx = splitX - iconGap
+        withTransform({
+          rotate(bop.oppTiltDeg, Offset(oppCx, iconY))
+        }) {
+          if (oppChosen.first != null && (songEffects.oppIconOverride == null || customHud.oppAltIconImageBitmap != null)) {
+            drawHealthIconCompose(
+              img = oppChosen.first!!,
+              cx = oppCx,
+              cy = iconY,
+              targetSize = iconTarget,
+              isLosing = if (oppChosen.second) false else oppLosing,
+              isWinning = if (oppChosen.second) false else oppWinning,
+              forceSingleFrame = oppChosen.second,
+            )
+          } else {
+            val iconR = 16f * unitScale * iconScaleMult * bop.scale
+            drawCircle(color = oppColor, radius = iconR, center = Offset(oppCx, iconY))
+            drawCircle(color = Color.Black, radius = iconR, center = Offset(oppCx, iconY), style = Stroke(width = 2.5f * unitScale))
+          }
         }
 
         val bfChosen = when {
+          songEffects.bfIconOverride != null && customHud.bfAltIconImageBitmap != null ->
+            customHud.bfAltIconImageBitmap to true
           bfWinning && customHud.bfWinningIconImageBitmap != null -> customHud.bfWinningIconImageBitmap to true
           bfLosing && customHud.bfLosingIconImageBitmap != null -> customHud.bfLosingIconImageBitmap to true
           else -> customHud.bfIconImageBitmap to false
         }
-        if (bfChosen.first != null) {
-          drawHealthIconCompose(
-            img = bfChosen.first!!,
-            cx = splitX + 20f * unitScale,
-            cy = iconY,
-            targetSize = iconTarget,
-            isLosing = if (bfChosen.second) false else bfLosing,
-            isWinning = if (bfChosen.second) false else bfWinning,
-            forceSingleFrame = bfChosen.second,
-          )
-        } else {
-          val iconR = 16f * unitScale * pulse
-          drawCircle(color = bfColor, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY))
-          drawCircle(color = Color.Black, radius = iconR, center = Offset(splitX + 18f * unitScale, iconY), style = Stroke(width = 2.5f * unitScale))
+        val bfCx = splitX + iconGap
+        withTransform({
+          rotate(bop.bfTiltDeg, Offset(bfCx, iconY))
+        }) {
+          if (bfChosen.first != null && (songEffects.bfIconOverride == null || customHud.bfAltIconImageBitmap != null)) {
+            drawHealthIconCompose(
+              img = bfChosen.first!!,
+              cx = bfCx,
+              cy = iconY,
+              targetSize = iconTarget,
+              isLosing = if (bfChosen.second) false else bfLosing,
+              isWinning = if (bfChosen.second) false else bfWinning,
+              forceSingleFrame = bfChosen.second,
+            )
+          } else {
+            val iconR = 16f * unitScale * iconScaleMult * bop.scale
+            drawCircle(color = bfColor, radius = iconR, center = Offset(bfCx, iconY))
+            drawCircle(color = Color.Black, radius = iconR, center = Offset(bfCx, iconY), style = Stroke(width = 2.5f * unitScale))
+          }
         }
 
-        // Custom Rating Popup Spritesheet + Combo Digits in Live Preview
         val popup = customHud.customRatingPopup
-        if (customHud.showRatingPopup && popup.isReady && hudStats.combo > 0 && hudStats.lastHitAgeMs <= 520.0) {
-          val popupSheet = popup.imageBitmap!!
+
+        // Custom Score PNG Digits Strip (when 0..9 individual score digit PNGs are loaded)
+        if (customHud.showScoreText && popup.enabled && popup.detectedIndividualDigitsCount > 0) {
+          val scoreDigits = hudStats.score.toString()
+          val digitStep = 18f * unitScale
+          val scoreY = if (effDownscroll) barY + barH + 18f * unitScale else barY - 18f * unitScale
+          val scoreStartX = centerX - ((scoreDigits.length - 1) * digitStep) / 2f
+          scoreDigits.forEachIndexed { idx, ch ->
+            val dImg = popup.digitPngImageBitmaps[ch.digitToInt()]
+            if (dImg != null) {
+              drawIndividualSpriteCompose(
+                img = dImg,
+                cx = scoreStartX + idx * digitStep,
+                cy = scoreY,
+                targetHeight = 20f * unitScale,
+                alpha = 0.95f,
+              )
+            }
+          }
+        }
+
+        // Custom Rating Popup (Individual PNG per rating including Miss, OR Sparrow XML) + Combo Digits
+        if (customHud.showRatingPopup && popup.enabled && hudStats.lastHitAgeMs <= 520.0 && (hudStats.combo > 0 || hudStats.ratingLabel == "Miss")) {
           val age = hudStats.lastHitAgeMs
           val p = (age / 520.0).toFloat().coerceIn(0f, 1f)
           val popAlpha = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
@@ -590,40 +631,65 @@ fun FnfStageCanvas(
           val hopY = (-165f * secT + 310f * secT * secT) * unitScale
           val popCx = w * 0.56f
           val popCy = h * 0.44f + hopY
-          val ratingSub = popup.frameForRating(hudStats.ratingLabel, age)
-          if (ratingSub != null) {
-            drawSparrowSpriteCompose(
-              sheet = popupSheet,
-              sub = ratingSub,
+
+          val indRatingImg = popup.individualRatingImageBitmap(hudStats.ratingLabel)
+          if (indRatingImg != null) {
+            drawIndividualSpriteCompose(
+              img = indRatingImg,
               cx = popCx,
               cy = popCy,
-              targetSize = 156f * unitScale,
-              angleDeg = 0f,
-              scaleX = 1f,
-              scaleY = 1f,
+              targetHeight = 96f * unitScale,
               alpha = popAlpha,
-              colorFilter = null,
             )
+          } else if (popup.isSheetReady && popup.imageBitmap != null) {
+            val ratingSub = popup.frameForRating(hudStats.ratingLabel, age)
+            if (ratingSub != null) {
+              drawSparrowSpriteCompose(
+                sheet = popup.imageBitmap,
+                sub = ratingSub,
+                cx = popCx,
+                cy = popCy,
+                targetSize = 156f * unitScale,
+                angleDeg = 0f,
+                scaleX = 1f,
+                scaleY = 1f,
+                alpha = popAlpha,
+                colorFilter = null,
+              )
+            }
           }
-          if (popup.detectedDigitsCount > 0) {
+
+          if (hudStats.combo > 0 && (popup.detectedIndividualDigitsCount > 0 || (popup.isSheetReady && popup.detectedDigitsCount > 0))) {
             val digitsStr = hudStats.combo.toString().padStart(3, '0')
             val stepDigit = 34f * unitScale
             val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
             digitsStr.forEachIndexed { idx, ch ->
-              val dSub = popup.frameForDigit(ch.digitToInt(), age)
-              if (dSub != null) {
-                drawSparrowSpriteCompose(
-                  sheet = popupSheet,
-                  sub = dSub,
+              val d = ch.digitToInt()
+              val dImg = popup.digitPngImageBitmaps[d]
+              if (dImg != null) {
+                drawIndividualSpriteCompose(
+                  img = dImg,
                   cx = startX + idx * stepDigit,
                   cy = popCy + 54f * unitScale,
-                  targetSize = 48f * unitScale,
-                  angleDeg = 0f,
-                  scaleX = 1f,
-                  scaleY = 1f,
+                  targetHeight = 44f * unitScale,
                   alpha = popAlpha,
-                  colorFilter = null,
                 )
+              } else if (popup.isSheetReady && popup.imageBitmap != null) {
+                val dSub = popup.frameForDigit(d, age)
+                if (dSub != null) {
+                  drawSparrowSpriteCompose(
+                    sheet = popup.imageBitmap,
+                    sub = dSub,
+                    cx = startX + idx * stepDigit,
+                    cy = popCy + 54f * unitScale,
+                    targetSize = 48f * unitScale,
+                    angleDeg = 0f,
+                    scaleX = 1f,
+                    scaleY = 1f,
+                    alpha = popAlpha,
+                    colorFilter = null,
+                  )
+                }
               }
             }
           }
@@ -650,8 +716,9 @@ fun FnfStageCanvas(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (showOpponent) {
+        val oppLabel = songEffects.oppIconOverride?.uppercase() ?: chart.player2.uppercase()
         Text(
-          text = "P2: ${chart.player2.uppercase()}",
+          text = "P2: $oppLabel",
           style = MaterialTheme.typography.labelSmall,
           color = FnfMagenta,
         )
@@ -677,8 +744,9 @@ fun FnfStageCanvas(
         color = if (songEffects.bannerText != null) FnfYellow else FnfTextMuted,
       )
       if (showPlayer) {
+        val bfLabel = songEffects.bfIconOverride?.uppercase() ?: chart.player1.uppercase()
         Text(
-          text = "P1: ${chart.player1.uppercase()}",
+          text = "P1: $bfLabel",
           style = MaterialTheme.typography.labelSmall,
           color = FnfCyan,
         )
@@ -687,6 +755,26 @@ fun FnfStageCanvas(
       }
     }
   }
+}
+
+private fun DrawScope.drawIndividualSpriteCompose(
+  img: ImageBitmap,
+  cx: Float,
+  cy: Float,
+  targetHeight: Float,
+  alpha: Float = 1f,
+) {
+  val aspect = img.width.toFloat() / img.height.coerceAtLeast(1).toFloat()
+  val drawH = targetHeight.roundToInt().coerceAtLeast(1)
+  val drawW = (targetHeight * aspect).roundToInt().coerceAtLeast(1)
+  drawImage(
+    image = img,
+    srcOffset = IntOffset.Zero,
+    srcSize = IntSize(img.width, img.height),
+    dstOffset = IntOffset((cx - drawW / 2f).roundToInt(), (cy - drawH / 2f).roundToInt()),
+    dstSize = IntSize(drawW, drawH),
+    alpha = alpha.coerceIn(0f, 1f),
+  )
 }
 
 private fun DrawScope.drawHealthIconCompose(

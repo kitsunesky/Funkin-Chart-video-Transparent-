@@ -21,6 +21,7 @@
     { eventName: "Camera Flash", defaultVal1: "0.75", defaultVal2: "0.4" },
     { eventName: "Screen Shake", defaultVal1: "0.02", defaultVal2: "0.35" },
     { eventName: "Change Character", defaultVal1: "bf", defaultVal2: "bf-car" },
+    { eventName: "Change Icon", defaultVal1: "opp", defaultVal2: "pico" },
     { eventName: "Set GF Speed", defaultVal1: "2", defaultVal2: "" }
   ];
 
@@ -73,15 +74,26 @@
       oppWinIconName: null,
       oppWinIcon: null,
       oppLoseIconName: null,
+      oppLoseIcon: null,
+      oppAltIconName: null,
+      oppAltIcon: null,
       bfIconName: null,
       bfIcon: null,
       bfWinIconName: null,
       bfWinIcon: null,
       bfLoseIconName: null,
       bfLoseIcon: null,
-      oppLoseIcon: null,
+      bfAltIconName: null,
+      bfAltIcon: null,
       oppBarColor: "#AF66CE",
       bfBarColor: "#31B0D1",
+      barLengthScale: 1.0,
+      barHeightScale: 1.0,
+      iconSizeScale: 1.0,
+      iconBopStrength: 0.16,
+      iconBopBeats: 1,
+      iconBopTiltDeg: 8,
+      iconBopStyle: "CLASSIC",
       showScoreText: true,
       showTimeBar: true,
       showRatingPopup: true,
@@ -95,7 +107,12 @@
         good: [],
         bad: [],
         shit: [],
+        miss: [],
         digits: {},
+        ratingPngs: {},
+        ratingPngNames: {},
+        digitPngs: {},
+        digitPngNames: {},
         detectedRatings: 0,
         detectedDigits: 0,
         totalFrames: 0,
@@ -150,6 +167,9 @@
 
   function normalizeModEvent(ev) {
     if (!Array.isArray(ev.targetLanes)) ev.targetLanes = [];
+    if (ev.mutualMirror === undefined) ev.mutualMirror = false;
+    if (!ev.scrollMode) ev.scrollMode = "INHERIT";
+    if (!ev.middlescrollMode) ev.middlescrollMode = "INHERIT";
     if (ev.noteAlpha == null) ev.noteAlpha = 1;
     if (ev.notesVisible === undefined) ev.notesVisible = true;
     if (ev.strumsVisible === undefined) ev.strumsVisible = true;
@@ -417,6 +437,70 @@
     el("btn-clear-audio").hidden = !state.audioEl;
   }
 
+  function renderMutualPad(ev) {
+    var canvas = el("mutual-pad-canvas");
+    if (!canvas || !ev) return;
+    var ctx = canvas.getContext("2d");
+    var w = canvas.width;
+    var h = canvas.height;
+    var cx = w / 2;
+    var cy = h / 2;
+    var padRange = 420;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#141422";
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = "rgba(48, 50, 74, 0.7)";
+    ctx.lineWidth = 1;
+    for (var gx = 1; gx <= 3; gx++) {
+      var px = (w / 4) * gx;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    }
+    for (var gy = 1; gy <= 3; gy++) {
+      var py = (h / 4) * gy;
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+    }
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+
+    var ox = ev.offsetX || 0;
+    var oy = ev.offsetY || 0;
+    var nx = Math.max(-1, Math.min(1, ox / padRange));
+    var ny = Math.max(-1, Math.min(1, oy / padRange));
+    var hx = cx + nx * (w * 0.44);
+    var hy = cy + ny * (h * 0.42);
+
+    ctx.strokeStyle = "#00E5FF";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(hx, hy); ctx.stroke();
+
+    if (ev.mutualMirror) {
+      var mx = cx - nx * (w * 0.44);
+      ctx.strokeStyle = "#FF2A7A";
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(mx, hy); ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(mx, hy, 8, 0, Math.PI * 2);
+      ctx.fillStyle = "#FF2A7A";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "#00E5FF";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.stroke();
+
+    el("mutual-pad-readout").textContent = "X: " + Math.round(ox) + " | Y: " + Math.round(oy) + (ev.mutualMirror ? " (MIRROR)" : "");
+  }
+
   function refreshModchartPanel() {
     el("mod-event-count").textContent = String(state.modchartEvents.length);
     var list = el("mod-events-list");
@@ -427,7 +511,11 @@
       var item = document.createElement("div");
       item.className = "fc-list-item" + (ev.id === state.selectedModId ? " selected" : "");
       var laneTag = ev.targetLanes && ev.targetLanes.length ? "L" + ev.targetLanes.join(",") : ev.target;
-      item.innerHTML = "<span><b>" + ev.name + "</b> (" + laneTag + ")</span><span>" + ev.behavior + " | ST " + ev.startStep + "-" + ev.endStep + "</span>";
+      var tags = [ev.behavior];
+      if (ev.mutualMirror) tags.push("MIRROR");
+      if (ev.scrollMode && ev.scrollMode !== "INHERIT") tags.push(ev.scrollMode);
+      if (ev.middlescrollMode && ev.middlescrollMode !== "INHERIT") tags.push(ev.middlescrollMode);
+      item.innerHTML = "<span><b>" + ev.name + "</b> (" + laneTag + ")</span><span>" + tags.join(" | ") + " | ST " + ev.startStep + "-" + ev.endStep + "</span>";
       item.onclick = function () {
         state.selectedModId = ev.id;
         refreshModchartPanel();
@@ -449,6 +537,12 @@
     el("mod-end-step").value = String(sel.endStep);
     el("mod-easing").value = sel.easing;
     el("mod-behavior").value = sel.behavior;
+    el("mod-scroll-mode").value = sel.scrollMode || "INHERIT";
+    el("mod-middlescroll-mode").value = sel.middlescrollMode || "INHERIT";
+
+    el("btn-mod-mutual-mirror").classList.toggle("fc-chip-active-magenta", Boolean(sel.mutualMirror));
+    el("btn-mod-mutual-mirror").textContent = sel.mutualMirror ? "Mutual Mirror: ON" : "Mutual Mirror: OFF";
+    renderMutualPad(sel);
 
     var pillsWrap = el("mod-lane-pills");
     pillsWrap.innerHTML = "";
@@ -477,10 +571,19 @@
 
     var sliderKeys = ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"];
     sliderKeys.forEach(function (k) {
-      el("mod-" + k).value = String(sel[k]);
-      el("val-" + k).textContent = k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha"
-        ? Number(sel[k]).toFixed(2)
-        : (k === "waveSpeed" ? Number(sel[k]).toFixed(1) : String(Math.round(sel[k])));
+      var sliderEl = el("mod-" + k);
+      var numEl = el("num-" + k);
+      var val = Number(sel[k] != null ? sel[k] : 0);
+      if (sliderEl) {
+        var sMin = Number(sliderEl.min);
+        var sMax = Number(sliderEl.max);
+        sliderEl.value = String(Math.max(sMin, Math.min(sMax, val)));
+      }
+      if (numEl) {
+        numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
+          ? val.toFixed(2)
+          : (k === "waveSpeed" ? val.toFixed(1) : String(Math.round(val)));
+      }
     });
 
     el("btn-mod-notes-vis").classList.toggle("fc-chip-active", sel.notesVisible !== false);
@@ -520,6 +623,17 @@
     el("ev-name").value = sel.eventName || "";
     el("ev-val1").value = sel.value1 || "";
     el("ev-val2").value = sel.value2 || "";
+    var hintEl = el("ev-hint");
+    var lowerName = String(sel.eventName || "").toLowerCase();
+    if (lowerName.indexOf("icon") >= 0) {
+      hintEl.hidden = false;
+      hintEl.textContent = "Change Icon: V1 = opp | bf | both, V2 = character name (pico, mom, spooky, senpai, spirit, tank, gf, alt) or 'default' to reset.";
+    } else if (lowerName.indexOf("scroll speed") >= 0) {
+      hintEl.hidden = false;
+      hintEl.textContent = "Change Scroll Speed: V1 = multiplier (e.g. 1.35), V2 = tween seconds (e.g. 0.75).";
+    } else {
+      hintEl.hidden = true;
+    }
     var curSt = Math.max(0, Math.floor(state.chart.timeToStep(state.currentTimeMs)));
     el("btn-move-event-playhead").textContent = "Move Event to Playhead (Step " + curSt + ")";
   }
@@ -568,17 +682,37 @@
     el("splash-status").textContent = spMsg.join(" | ");
     FC.renderSplashPreview(el("splash-preview-canvas"), sp);
 
-    // Custom Health Icons & HUD diagnostics
+    // Custom Health Icons, Health Bar Size & Icon Bop Editor
     var hud = state.customHud;
     el("btn-clear-opp-icon").hidden = !hud.oppIcon;
     el("btn-clear-opp-win-icon").hidden = !hud.oppWinIcon;
     el("btn-clear-opp-lose-icon").hidden = !hud.oppLoseIcon;
+    el("btn-clear-opp-alt-icon").hidden = !hud.oppAltIcon;
     el("btn-clear-bf-icon").hidden = !hud.bfIcon;
     el("btn-clear-bf-win-icon").hidden = !hud.bfWinIcon;
     el("btn-clear-bf-lose-icon").hidden = !hud.bfLoseIcon;
+    el("btn-clear-bf-alt-icon").hidden = !hud.bfAltIcon;
     el("hud-icon-status").textContent =
-      "Opp: [Main: " + (hud.oppIconName || "Default") + ", Win: " + (hud.oppWinIconName || "Auto") + ", Lose: " + (hud.oppLoseIconName || "Auto") +
-      "] | BF: [Main: " + (hud.bfIconName || "Default") + ", Win: " + (hud.bfWinIconName || "Auto") + ", Lose: " + (hud.bfLoseIconName || "Auto") + "]";
+      "Opp: [" + (hud.oppIconName || "Default") + ", Alt: " + (hud.oppAltIconName || "None") +
+      "] | BF: [" + (hud.bfIconName || "Default") + ", Alt: " + (hud.bfAltIconName || "None") + "]";
+
+    el("hud-bar-length").value = String(hud.barLengthScale);
+    el("val-bar-length").textContent = Math.round(hud.barLengthScale * 100) + "%";
+    el("hud-bar-height").value = String(hud.barHeightScale);
+    el("val-bar-height").textContent = Math.round(hud.barHeightScale * 100) + "%";
+    el("hud-icon-size").value = String(hud.iconSizeScale);
+    el("val-icon-size").textContent = Math.round(hud.iconSizeScale * 100) + "%";
+    el("hud-bop-strength").value = String(hud.iconBopStrength);
+    el("val-bop-strength").textContent = Math.round(hud.iconBopStrength * 100) + "%";
+    el("hud-bop-tilt").value = String(hud.iconBopTiltDeg);
+    el("val-bop-tilt").textContent = Math.round(hud.iconBopTiltDeg) + " deg";
+
+    document.querySelectorAll("#hud-bop-beats-row .fc-chip").forEach(function (c) {
+      c.classList.toggle("fc-chip-active", Number(c.getAttribute("data-beats")) === hud.iconBopBeats);
+    });
+    document.querySelectorAll("#hud-bop-style-row .fc-chip").forEach(function (c) {
+      c.classList.toggle("fc-chip-active", c.getAttribute("data-bopstyle") === hud.iconBopStyle);
+    });
 
     var palRow = el("hud-palette-chips");
     palRow.innerHTML = "";
@@ -606,12 +740,35 @@
     el("chip-hud-timebar").classList.toggle("fc-chip-active", hud.showTimeBar !== false);
     el("chip-hud-popup").classList.toggle("fc-chip-active", hud.showRatingPopup !== false);
 
-    // Custom Rating Popup diagnostics
+    // Custom Rating PNGs (incl. Miss) & Score Digit PNGs (0-9)
     var rp = hud.ratingPopup;
+    var rNames = rp.ratingPngNames || {};
+    var rPngs = rp.ratingPngs || {};
+    var dNames = rp.digitPngNames || {};
+    var dPngs = rp.digitPngs || {};
+    var indRatingCount = 0;
+    ["sick", "good", "bad", "shit", "miss"].forEach(function (slot) {
+      var loaded = Boolean(rPngs[slot]);
+      if (loaded) indRatingCount++;
+      el("status-rating-png-" + slot).textContent = rNames[slot] || "Default";
+      el("btn-clear-rating-png-" + slot).hidden = !loaded;
+    });
+    var indDigitCount = 0;
+    for (var d = 0; d <= 9; d++) {
+      var hasD = Boolean(dPngs[d]);
+      if (hasD) indDigitCount++;
+      var lbl = el("lbl-digit-" + d);
+      lbl.classList.toggle("loaded", hasD);
+      lbl.textContent = hasD ? d + " OK" : d + ".png";
+    }
+    el("btn-clear-digits-all").hidden = indDigitCount === 0;
+
     el("btn-toggle-rating").textContent = rp.enabled !== false ? "Custom Rating Enabled: ON" : "Custom Rating Enabled: OFF";
     var rpMsg = [];
-    rpMsg.push("Rating PNG: " + (rp.sheetName || "Built-in text"));
-    rpMsg.push("Rating XML: " + (rp.xmlName ? rp.xmlName + " (" + rp.detectedRatings + "/4 ratings, " + rp.detectedDigits + "/10 digits)" : "Not loaded"));
+    rpMsg.push("Individual PNGs: " + indRatingCount + "/5 Ratings, " + indDigitCount + "/10 Score Digits");
+    if (rp.sheetName || rp.xmlName) {
+      rpMsg.push("Sheet: " + (rp.sheetName || "-") + " / " + (rp.xmlName || "-"));
+    }
     el("rating-status").textContent = rpMsg.join(" | ");
     if (FC.renderRatingPreview) FC.renderRatingPreview(el("rating-preview-canvas"), rp);
   }
@@ -975,18 +1132,112 @@
 
     el("mod-name").oninput = function (e) { updateSelectedMod(function (ev) { ev.name = e.target.value; refreshModchartPanel(); }); };
     el("mod-target").onchange = function (e) { updateSelectedMod(function (ev) { ev.target = e.target.value; ev.targetLanes = []; refreshModchartPanel(); }); };
-    el("mod-start-step").oninput = function (e) { updateSelectedMod(function (ev) { ev.startStep = Number(e.target.value || 0); }); };
-    el("mod-end-step").oninput = function (e) { updateSelectedMod(function (ev) { ev.endStep = Number(e.target.value || 1); }); };
+    el("mod-start-step").oninput = function (e) {
+      var parsed = parseFloat(e.target.value);
+      if (!isNaN(parsed)) updateSelectedMod(function (ev) { ev.startStep = parsed; });
+    };
+    el("mod-end-step").oninput = function (e) {
+      var parsed = parseFloat(e.target.value);
+      if (!isNaN(parsed)) updateSelectedMod(function (ev) { ev.endStep = parsed; });
+    };
     el("mod-easing").onchange = function (e) { updateSelectedMod(function (ev) { ev.easing = e.target.value; }); };
     el("mod-behavior").onchange = function (e) { updateSelectedMod(function (ev) { ev.behavior = e.target.value; refreshModchartPanel(); }); };
+    el("mod-scroll-mode").onchange = function (e) { updateSelectedMod(function (ev) { ev.scrollMode = e.target.value; refreshModchartPanel(); }); };
+    el("mod-middlescroll-mode").onchange = function (e) { updateSelectedMod(function (ev) { ev.middlescrollMode = e.target.value; refreshModchartPanel(); }); };
+
+    el("btn-mod-mutual-mirror").onclick = function () {
+      updateSelectedMod(function (ev) {
+        ev.mutualMirror = !ev.mutualMirror;
+        refreshModchartPanel();
+      });
+    };
+    el("btn-mod-center").onclick = function () {
+      updateSelectedMod(function (ev) {
+        ev.offsetX = 0;
+        ev.offsetY = 0;
+        refreshModchartPanel();
+      });
+    };
+    el("btn-mod-swap-sides").onclick = function () {
+      updateSelectedMod(function (ev) {
+        ev.mutualMirror = true;
+        ev.target = "ALL";
+        ev.targetLanes = [0, 1, 2, 3, 4, 5, 6, 7];
+        ev.offsetX = 576;
+        ev.offsetY = 0;
+        refreshModchartPanel();
+      });
+    };
+
+    (function wireMutualPad() {
+      var pad = el("mutual-pad-canvas");
+      var dragging = false;
+      function applyPadPointer(clientX, clientY) {
+        var rect = pad.getBoundingClientRect();
+        var nx = ((clientX - rect.left) / Math.max(1, rect.width) - 0.5) / 0.44;
+        var ny = ((clientY - rect.top) / Math.max(1, rect.height) - 0.5) / 0.42;
+        var newX = Math.round(nx * 420);
+        var newY = Math.round(ny * 420);
+        updateSelectedMod(function (ev) {
+          ev.offsetX = newX;
+          ev.offsetY = newY;
+          if (el("num-offsetX")) el("num-offsetX").value = String(newX);
+          if (el("num-offsetY")) el("num-offsetY").value = String(newY);
+          if (el("mod-offsetX")) el("mod-offsetX").value = String(Math.max(-640, Math.min(640, newX)));
+          if (el("mod-offsetY")) el("mod-offsetY").value = String(Math.max(-640, Math.min(640, newY)));
+          renderMutualPad(ev);
+        });
+      }
+      pad.addEventListener("pointerdown", function (e) {
+        dragging = true;
+        pad.setPointerCapture(e.pointerId);
+        applyPadPointer(e.clientX, e.clientY);
+      });
+      pad.addEventListener("pointermove", function (e) {
+        if (!dragging) return;
+        applyPadPointer(e.clientX, e.clientY);
+      });
+      pad.addEventListener("pointerup", function () { dragging = false; });
+      pad.addEventListener("pointercancel", function () { dragging = false; });
+    })();
 
     ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"].forEach(function (k) {
-      el("mod-" + k).oninput = function (e) {
-        var v = Number(e.target.value);
-        el("val-" + k).textContent = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
-          ? v.toFixed(2)
-          : (k === "waveSpeed" ? v.toFixed(1) : String(Math.round(v)));
-        updateSelectedMod(function (ev) { ev[k] = v; });
+      var sliderEl = el("mod-" + k);
+      var numEl = el("num-" + k);
+      function applyModNumeric(v, fromSlider) {
+        if (isNaN(v)) return;
+        updateSelectedMod(function (ev) {
+          ev[k] = v;
+          if (fromSlider && numEl) {
+            numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
+              ? v.toFixed(2)
+              : (k === "waveSpeed" ? v.toFixed(1) : String(Math.round(v)));
+          }
+          if (!fromSlider && sliderEl) {
+            sliderEl.value = String(Math.max(Number(sliderEl.min), Math.min(Number(sliderEl.max), v)));
+          }
+          if (k === "offsetX" || k === "offsetY") renderMutualPad(ev);
+        });
+      }
+      if (sliderEl) {
+        sliderEl.oninput = function (e) { applyModNumeric(Number(e.target.value), true); };
+      }
+      if (numEl) {
+        numEl.oninput = function (e) {
+          var parsed = parseFloat(e.target.value);
+          if (!isNaN(parsed)) applyModNumeric(parsed, false);
+        };
+      }
+    });
+
+    document.querySelectorAll(".fc-btn-xs[data-nudge]").forEach(function (btn) {
+      btn.onclick = function () {
+        var key = btn.getAttribute("data-nudge");
+        var delta = Number(btn.getAttribute("data-delta") || 0);
+        updateSelectedMod(function (ev) {
+          ev[key] = (ev[key] || 0) + delta;
+          refreshModchartPanel();
+        });
       };
     });
 
@@ -1182,9 +1433,51 @@
     bindIconSlot("input-opp-icon", "btn-clear-opp-icon", "oppIcon", "oppIconName", "Opponent main icon");
     bindIconSlot("input-opp-win-icon", "btn-clear-opp-win-icon", "oppWinIcon", "oppWinIconName", "Opponent winning icon");
     bindIconSlot("input-opp-lose-icon", "btn-clear-opp-lose-icon", "oppLoseIcon", "oppLoseIconName", "Opponent losing icon");
+    bindIconSlot("input-opp-alt-icon", "btn-clear-opp-alt-icon", "oppAltIcon", "oppAltIconName", "Opponent alt icon");
     bindIconSlot("input-bf-icon", "btn-clear-bf-icon", "bfIcon", "bfIconName", "BF main icon");
     bindIconSlot("input-bf-win-icon", "btn-clear-bf-win-icon", "bfWinIcon", "bfWinIconName", "BF winning icon");
     bindIconSlot("input-bf-lose-icon", "btn-clear-bf-lose-icon", "bfLoseIcon", "bfLoseIconName", "BF losing icon");
+    bindIconSlot("input-bf-alt-icon", "btn-clear-bf-alt-icon", "bfAltIcon", "bfAltIconName", "BF alt icon");
+
+    el("hud-bar-length").oninput = function (e) {
+      state.customHud.barLengthScale = Number(e.target.value);
+      el("val-bar-length").textContent = Math.round(state.customHud.barLengthScale * 100) + "%";
+      renderStage();
+    };
+    el("hud-bar-height").oninput = function (e) {
+      state.customHud.barHeightScale = Number(e.target.value);
+      el("val-bar-height").textContent = Math.round(state.customHud.barHeightScale * 100) + "%";
+      renderStage();
+    };
+    el("hud-icon-size").oninput = function (e) {
+      state.customHud.iconSizeScale = Number(e.target.value);
+      el("val-icon-size").textContent = Math.round(state.customHud.iconSizeScale * 100) + "%";
+      renderStage();
+    };
+    el("hud-bop-strength").oninput = function (e) {
+      state.customHud.iconBopStrength = Number(e.target.value);
+      el("val-bop-strength").textContent = Math.round(state.customHud.iconBopStrength * 100) + "%";
+      renderStage();
+    };
+    el("hud-bop-tilt").oninput = function (e) {
+      state.customHud.iconBopTiltDeg = Number(e.target.value);
+      el("val-bop-tilt").textContent = Math.round(state.customHud.iconBopTiltDeg) + " deg";
+      renderStage();
+    };
+    document.querySelectorAll("#hud-bop-beats-row .fc-chip").forEach(function (chip) {
+      chip.onclick = function () {
+        state.customHud.iconBopBeats = Number(chip.getAttribute("data-beats") || 1);
+        refreshNoteskinPanel();
+        renderStage();
+      };
+    });
+    document.querySelectorAll("#hud-bop-style-row .fc-chip").forEach(function (chip) {
+      chip.onclick = function () {
+        state.customHud.iconBopStyle = chip.getAttribute("data-bopstyle") || "CLASSIC";
+        refreshNoteskinPanel();
+        renderStage();
+      };
+    });
 
     function bindBarColorPair(colorInputId, hexInputId, prop) {
       el(colorInputId).oninput = function (e) {
@@ -1205,6 +1498,53 @@
 
     bindBarColorPair("input-opp-bar-color", "input-opp-bar-hex", "oppBarColor");
     bindBarColorPair("input-bf-bar-color", "input-bf-bar-hex", "bfBarColor");
+
+    ["sick", "good", "bad", "shit", "miss"].forEach(function (slot) {
+      el("input-rating-png-" + slot).onchange = function (e) {
+        var file = e.target.files[0];
+        if (!file) return;
+        loadImageFile(file, function (img) {
+          var rp = state.customHud.ratingPopup;
+          rp.ratingPngs[slot] = img;
+          rp.ratingPngNames[slot] = file.name;
+          rp.enabled = true;
+          state.customHud.showRatingPopup = true;
+          refreshAll();
+          showToast("Loaded " + slot.toUpperCase() + " rating PNG (" + file.name + ")");
+        }, function () { showToast("Invalid " + slot + " PNG"); });
+        e.target.value = "";
+      };
+      el("btn-clear-rating-png-" + slot).onclick = function () {
+        delete state.customHud.ratingPopup.ratingPngs[slot];
+        delete state.customHud.ratingPopup.ratingPngNames[slot];
+        refreshAll();
+      };
+    });
+
+    for (var dIdx = 0; dIdx <= 9; dIdx++) {
+      (function (digit) {
+        el("input-digit-png-" + digit).onchange = function (e) {
+          var file = e.target.files[0];
+          if (!file) return;
+          loadImageFile(file, function (img) {
+            var rp = state.customHud.ratingPopup;
+            rp.digitPngs[digit] = img;
+            rp.digitPngNames[digit] = file.name;
+            rp.enabled = true;
+            state.customHud.showRatingPopup = true;
+            refreshAll();
+            showToast("Loaded score digit " + digit + " PNG (" + file.name + ")");
+          }, function () { showToast("Invalid digit " + digit + " PNG"); });
+          e.target.value = "";
+        };
+      })(dIdx);
+    }
+
+    el("btn-clear-digits-all").onclick = function () {
+      state.customHud.ratingPopup.digitPngs = {};
+      state.customHud.ratingPopup.digitPngNames = {};
+      refreshAll();
+    };
 
     el("input-rating-png").onchange = function (e) {
       var file = e.target.files[0];
@@ -1232,6 +1572,7 @@
           rp.good = parsed.good;
           rp.bad = parsed.bad;
           rp.shit = parsed.shit;
+          rp.miss = parsed.miss || [];
           rp.digits = parsed.digits;
           rp.detectedRatings = parsed.detectedRatings;
           rp.detectedDigits = parsed.detectedDigits;
@@ -1239,7 +1580,7 @@
           rp.enabled = true;
           state.customHud.showRatingPopup = true;
           refreshAll();
-          showToast("Parsed rating XML (" + parsed.detectedRatings + "/4 ratings, " + parsed.detectedDigits + "/10 digits)");
+          showToast("Parsed rating XML (" + parsed.detectedRatings + "/5 ratings, " + parsed.detectedDigits + "/10 digits)");
         } catch (err) {
           showToast("Rating XML error: " + err.message);
         }
@@ -1260,7 +1601,12 @@
         good: [],
         bad: [],
         shit: [],
+        miss: [],
         digits: {},
+        ratingPngs: {},
+        ratingPngNames: {},
+        digitPngs: {},
+        digitPngNames: {},
         detectedRatings: 0,
         detectedDigits: 0,
         totalFrames: 0,

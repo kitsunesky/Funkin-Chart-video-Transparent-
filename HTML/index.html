@@ -152,12 +152,12 @@
                   </select>
                 </label>
                 <label class="fc-field">
-                  <span>Start Step</span>
-                  <input type="number" id="mod-start-step" step="1" min="0">
+                  <span>Start Step (Unlimited)</span>
+                  <input type="number" id="mod-start-step" step="any">
                 </label>
                 <label class="fc-field">
-                  <span>End Step</span>
-                  <input type="number" id="mod-end-step" step="1" min="1">
+                  <span>End Step (Unlimited)</span>
+                  <input type="number" id="mod-end-step" step="any">
                 </label>
                 <label class="fc-field">
                   <span>Easing Curve</span>
@@ -181,6 +181,35 @@
                     <option value="PING_PONG">Ping-Pong Pulse</option>
                   </select>
                 </label>
+                <label class="fc-field">
+                  <span>Scroll Mode Override</span>
+                  <select id="mod-scroll-mode">
+                    <option value="INHERIT">Inherit Global</option>
+                    <option value="UPSCROLL">Force Upscroll</option>
+                    <option value="DOWNSCROLL">Force Downscroll</option>
+                  </select>
+                </label>
+                <label class="fc-field">
+                  <span>Middlescroll Override</span>
+                  <select id="mod-middlescroll-mode">
+                    <option value="INHERIT">Inherit Global</option>
+                    <option value="MIDDLESCROLL">Force Middlescroll</option>
+                    <option value="SIDESCROLL">Force Sidescroll</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="fc-mutual-box">
+                <div class="fc-card-header">
+                  <span class="fc-card-title">MUTUAL MODCHART PAD (UNLIMITED XY)</span>
+                  <span id="mutual-pad-readout" class="fc-mono-inline">X: 0 | Y: 0</span>
+                </div>
+                <canvas id="mutual-pad-canvas" width="360" height="165" class="fc-mutual-pad" aria-label="Mutual 2D XY Position Pad"></canvas>
+                <div class="fc-chip-row">
+                  <button type="button" id="btn-mod-mutual-mirror" class="fc-chip">Mutual Mirror: OFF</button>
+                  <button type="button" id="btn-mod-center" class="fc-btn-sm">Center (0,0)</button>
+                  <button type="button" id="btn-mod-swap-sides" class="fc-btn-sm fc-btn-cyan">Swap Sides</button>
+                </div>
               </div>
 
               <div class="fc-field">
@@ -189,50 +218,95 @@
               </div>
 
               <div class="fc-sliders-grid">
-                <label class="fc-slider-field">
-                  <span>Offset X: <b id="val-offsetX">0</b></span>
-                  <input type="range" id="mod-offsetX" min="-220" max="220" step="2" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Offset Y: <b id="val-offsetY">0</b></span>
-                  <input type="range" id="mod-offsetY" min="-220" max="220" step="2" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Wave Amp X: <b id="val-waveAmpX">0</b></span>
-                  <input type="range" id="mod-waveAmpX" min="0" max="120" step="1" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Wave Amp Y: <b id="val-waveAmpY">0</b></span>
-                  <input type="range" id="mod-waveAmpY" min="0" max="120" step="1" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Wave Speed: <b id="val-waveSpeed">1.5</b></span>
-                  <input type="range" id="mod-waveSpeed" min="0.2" max="5.0" step="0.1" value="1.5">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Drunk Amp: <b id="val-drunkAmp">0</b></span>
-                  <input type="range" id="mod-drunkAmp" min="0" max="120" step="1" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Angle Deg: <b id="val-angleDeg">0</b></span>
-                  <input type="range" id="mod-angleDeg" min="-360" max="360" step="5" value="0">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Scale X: <b id="val-scaleX">1.00</b></span>
-                  <input type="range" id="mod-scaleX" min="0.2" max="2.5" step="0.05" value="1">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Scale Y: <b id="val-scaleY">1.00</b></span>
-                  <input type="range" id="mod-scaleY" min="0.2" max="2.5" step="0.05" value="1">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Strum Opacity: <b id="val-alpha">1.00</b></span>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Offset X (Unlimited)</span>
+                    <div class="fc-nudge-group">
+                      <button type="button" class="fc-btn-xs" data-nudge="offsetX" data-delta="-100">-100</button>
+                      <input type="number" id="num-offsetX" step="any" class="fc-num-input" value="0">
+                      <button type="button" class="fc-btn-xs" data-nudge="offsetX" data-delta="100">+100</button>
+                    </div>
+                  </div>
+                  <input type="range" id="mod-offsetX" min="-640" max="640" step="2" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Offset Y (Unlimited)</span>
+                    <div class="fc-nudge-group">
+                      <button type="button" class="fc-btn-xs" data-nudge="offsetY" data-delta="-100">-100</button>
+                      <input type="number" id="num-offsetY" step="any" class="fc-num-input" value="0">
+                      <button type="button" class="fc-btn-xs" data-nudge="offsetY" data-delta="100">+100</button>
+                    </div>
+                  </div>
+                  <input type="range" id="mod-offsetY" min="-640" max="640" step="2" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Angle Deg (Unlimited)</span>
+                    <div class="fc-nudge-group">
+                      <button type="button" class="fc-btn-xs" data-nudge="angleDeg" data-delta="-90">-90</button>
+                      <input type="number" id="num-angleDeg" step="any" class="fc-num-input" value="0">
+                      <button type="button" class="fc-btn-xs" data-nudge="angleDeg" data-delta="90">+90</button>
+                    </div>
+                  </div>
+                  <input type="range" id="mod-angleDeg" min="-720" max="720" step="5" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Wave Amp X</span>
+                    <input type="number" id="num-waveAmpX" step="any" class="fc-num-input" value="0">
+                  </div>
+                  <input type="range" id="mod-waveAmpX" min="0" max="240" step="1" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Wave Amp Y</span>
+                    <input type="number" id="num-waveAmpY" step="any" class="fc-num-input" value="0">
+                  </div>
+                  <input type="range" id="mod-waveAmpY" min="0" max="240" step="1" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Wave Speed</span>
+                    <input type="number" id="num-waveSpeed" step="any" class="fc-num-input" value="1.5">
+                  </div>
+                  <input type="range" id="mod-waveSpeed" min="0.1" max="8.0" step="0.1" value="1.5">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Drunk Amp</span>
+                    <input type="number" id="num-drunkAmp" step="any" class="fc-num-input" value="0">
+                  </div>
+                  <input type="range" id="mod-drunkAmp" min="0" max="240" step="1" value="0">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Scale X</span>
+                    <input type="number" id="num-scaleX" step="any" class="fc-num-input" value="1">
+                  </div>
+                  <input type="range" id="mod-scaleX" min="0.1" max="4.0" step="0.05" value="1">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Scale Y</span>
+                    <input type="number" id="num-scaleY" step="any" class="fc-num-input" value="1">
+                  </div>
+                  <input type="range" id="mod-scaleY" min="0.1" max="4.0" step="0.05" value="1">
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Strum Opacity</span>
+                    <input type="number" id="num-alpha" step="any" class="fc-num-input" value="1">
+                  </div>
                   <input type="range" id="mod-alpha" min="0" max="1" step="0.02" value="1">
-                </label>
-                <label class="fc-slider-field">
-                  <span>Note Opacity: <b id="val-noteAlpha">1.00</b></span>
+                </div>
+                <div class="fc-slider-field">
+                  <div class="fc-slider-top">
+                    <span>Note Opacity</span>
+                    <input type="number" id="num-noteAlpha" step="any" class="fc-num-input" value="1">
+                  </div>
                   <input type="range" id="mod-noteAlpha" min="0" max="1" step="0.02" value="1">
-                </label>
+                </div>
               </div>
 
               <div class="fc-chip-row">
@@ -280,6 +354,7 @@
                   <input type="text" id="ev-val2">
                 </label>
               </div>
+              <div id="ev-hint" class="fc-hint-box" hidden></div>
               <div class="fc-btn-row">
                 <button type="button" id="btn-move-event-playhead" class="fc-btn fc-btn-cyan">Move Event to Playhead</button>
               </div>
@@ -332,8 +407,8 @@
             </div>
 
             <div class="fc-card">
-              <div class="fc-card-title">CUSTOM HEALTH ICONS &amp; BAR COLORS</div>
-              <p class="fc-muted">Supports 2-frame (neutral + losing) or 3-frame (neutral + losing + winning) PNG strips, or separate Winning and Losing icon PNGs.</p>
+              <div class="fc-card-title">HEALTH BAR, ICONS &amp; ICON BOP EDITOR</div>
+              <p class="fc-muted">Load 2-frame or 3-frame PNG strips, Winning/Losing icons, or Alt icons triggered by Change Icon events.</p>
               <div class="fc-btn-row">
                 <label class="fc-btn-sm fc-btn-magenta" for="input-opp-icon">Opp Main .png</label>
                 <input type="file" id="input-opp-icon" accept="image/png,image/*" hidden>
@@ -344,6 +419,9 @@
                 <label class="fc-btn-sm fc-btn-outline" for="input-opp-lose-icon">Opp Lose .png</label>
                 <input type="file" id="input-opp-lose-icon" accept="image/png,image/*" hidden>
                 <button type="button" id="btn-clear-opp-lose-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-opp-alt-icon">Opp Alt .png</label>
+                <input type="file" id="input-opp-alt-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-opp-alt-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
               </div>
               <div class="fc-btn-row">
                 <label class="fc-btn-sm fc-btn-cyan" for="input-bf-icon">BF Main .png</label>
@@ -355,8 +433,53 @@
                 <label class="fc-btn-sm fc-btn-outline" for="input-bf-lose-icon">BF Lose .png</label>
                 <input type="file" id="input-bf-lose-icon" accept="image/png,image/*" hidden>
                 <button type="button" id="btn-clear-bf-lose-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-bf-alt-icon">BF Alt .png</label>
+                <input type="file" id="input-bf-alt-icon" accept="image/png,image/*" hidden>
+                <button type="button" id="btn-clear-bf-alt-icon" class="fc-btn-sm fc-btn-danger" hidden>Clear</button>
               </div>
               <div id="hud-icon-status" class="fc-mono-box">Icons: Default circles | Score &amp; Time Bar active</div>
+
+              <div class="fc-sliders-grid">
+                <label class="fc-slider-field">
+                  <span>Health Bar Length: <b id="val-bar-length">100%</b></span>
+                  <input type="range" id="hud-bar-length" min="0.35" max="1.85" step="0.05" value="1">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Health Bar Height: <b id="val-bar-height">100%</b></span>
+                  <input type="range" id="hud-bar-height" min="0.5" max="2.2" step="0.05" value="1">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Icon Size: <b id="val-icon-size">100%</b></span>
+                  <input type="range" id="hud-icon-size" min="0.45" max="2.4" step="0.05" value="1">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Icon Bop Strength: <b id="val-bop-strength">16%</b></span>
+                  <input type="range" id="hud-bop-strength" min="0" max="0.7" step="0.02" value="0.16">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Icon Bop Tilt: <b id="val-bop-tilt">8 deg</b></span>
+                  <input type="range" id="hud-bop-tilt" min="0" max="30" step="1" value="8">
+                </label>
+              </div>
+
+              <div class="fc-field">
+                <span>Bop Interval (Beats)</span>
+                <div class="fc-chip-row" id="hud-bop-beats-row">
+                  <button type="button" class="fc-chip fc-chip-active" data-beats="1">Every 1 Beat</button>
+                  <button type="button" class="fc-chip" data-beats="2">Every 2 Beats</button>
+                  <button type="button" class="fc-chip" data-beats="4">Every 4 Beats</button>
+                </div>
+              </div>
+              <div class="fc-field">
+                <span>Icon Bop Curve</span>
+                <div class="fc-chip-row" id="hud-bop-style-row">
+                  <button type="button" class="fc-chip fc-chip-active" data-bopstyle="CLASSIC">Classic</button>
+                  <button type="button" class="fc-chip" data-bopstyle="PSYCH_TILT">Psych Tilt</button>
+                  <button type="button" class="fc-chip" data-bopstyle="SNAP">Snap</button>
+                  <button type="button" class="fc-chip" data-bopstyle="SINE">Sine</button>
+                </div>
+              </div>
+
               <div class="fc-chip-row" id="hud-palette-chips"></div>
               <div class="fc-form-grid">
                 <label class="fc-field">
@@ -386,17 +509,75 @@
             </div>
 
             <div class="fc-card">
-              <div class="fc-card-title">CUSTOM RATING POPUP (SPRITESHEET PNG + SPARROW XML)</div>
-              <p class="fc-muted">Upload spritesheet PNG + Sparrow XML containing sick, good, bad, shit and num0-num9 combo digits.</p>
-              <div class="fc-btn-row">
-                <label class="fc-btn fc-btn-magenta" for="input-rating-png">Load Rating .png</label>
-                <input type="file" id="input-rating-png" accept="image/png,image/*" hidden>
-                <label class="fc-btn fc-btn-cyan" for="input-rating-xml">Load Rating .xml</label>
-                <input type="file" id="input-rating-xml" accept=".xml,text/xml,application/xml" hidden>
+              <div class="fc-card-title">CUSTOM RATING PNGs (INCL. MISS) &amp; SCORE DIGIT PNGs (0-9)</div>
+              <p class="fc-muted">Upload individual PNG images for each rating (Sick, Good, Bad, Shit, Miss) and each digit (0-9) for combo and graphical score.</p>
+              <div class="fc-rating-png-grid">
+                <div class="fc-slot-pill">
+                  <label class="fc-btn-sm fc-btn-cyan" for="input-rating-png-sick">Sick .png</label>
+                  <input type="file" id="input-rating-png-sick" accept="image/png,image/*" hidden>
+                  <span id="status-rating-png-sick" class="fc-slot-name">Default</span>
+                  <button type="button" id="btn-clear-rating-png-sick" class="fc-btn-xs fc-btn-danger" hidden>x</button>
+                </div>
+                <div class="fc-slot-pill">
+                  <label class="fc-btn-sm fc-btn-cyan" for="input-rating-png-good">Good .png</label>
+                  <input type="file" id="input-rating-png-good" accept="image/png,image/*" hidden>
+                  <span id="status-rating-png-good" class="fc-slot-name">Default</span>
+                  <button type="button" id="btn-clear-rating-png-good" class="fc-btn-xs fc-btn-danger" hidden>x</button>
+                </div>
+                <div class="fc-slot-pill">
+                  <label class="fc-btn-sm fc-btn-cyan" for="input-rating-png-bad">Bad .png</label>
+                  <input type="file" id="input-rating-png-bad" accept="image/png,image/*" hidden>
+                  <span id="status-rating-png-bad" class="fc-slot-name">Default</span>
+                  <button type="button" id="btn-clear-rating-png-bad" class="fc-btn-xs fc-btn-danger" hidden>x</button>
+                </div>
+                <div class="fc-slot-pill">
+                  <label class="fc-btn-sm fc-btn-cyan" for="input-rating-png-shit">Shit .png</label>
+                  <input type="file" id="input-rating-png-shit" accept="image/png,image/*" hidden>
+                  <span id="status-rating-png-shit" class="fc-slot-name">Default</span>
+                  <button type="button" id="btn-clear-rating-png-shit" class="fc-btn-xs fc-btn-danger" hidden>x</button>
+                </div>
+                <div class="fc-slot-pill">
+                  <label class="fc-btn-sm fc-btn-magenta" for="input-rating-png-miss">Miss .png</label>
+                  <input type="file" id="input-rating-png-miss" accept="image/png,image/*" hidden>
+                  <span id="status-rating-png-miss" class="fc-slot-name">Default</span>
+                  <button type="button" id="btn-clear-rating-png-miss" class="fc-btn-xs fc-btn-danger" hidden>x</button>
+                </div>
               </div>
+
+              <div class="fc-card-header">
+                <span class="fc-card-title">SCORE &amp; COMBO NUMBER PNGs (0-9)</span>
+                <button type="button" id="btn-clear-digits-all" class="fc-btn-xs fc-btn-danger" hidden>Clear Digits</button>
+              </div>
+              <div class="fc-digit-grid" id="score-digits-grid">
+                <label class="fc-digit-btn" id="lbl-digit-0" for="input-digit-png-0">0.png</label>
+                <input type="file" id="input-digit-png-0" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-1" for="input-digit-png-1">1.png</label>
+                <input type="file" id="input-digit-png-1" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-2" for="input-digit-png-2">2.png</label>
+                <input type="file" id="input-digit-png-2" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-3" for="input-digit-png-3">3.png</label>
+                <input type="file" id="input-digit-png-3" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-4" for="input-digit-png-4">4.png</label>
+                <input type="file" id="input-digit-png-4" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-5" for="input-digit-png-5">5.png</label>
+                <input type="file" id="input-digit-png-5" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-6" for="input-digit-png-6">6.png</label>
+                <input type="file" id="input-digit-png-6" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-7" for="input-digit-png-7">7.png</label>
+                <input type="file" id="input-digit-png-7" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-8" for="input-digit-png-8">8.png</label>
+                <input type="file" id="input-digit-png-8" accept="image/png,image/*" hidden>
+                <label class="fc-digit-btn" id="lbl-digit-9" for="input-digit-png-9">9.png</label>
+                <input type="file" id="input-digit-png-9" accept="image/png,image/*" hidden>
+              </div>
+
               <div class="fc-btn-row">
-                <button type="button" id="btn-toggle-rating" class="fc-btn fc-btn-outline">Custom Rating Enabled: ON</button>
-                <button type="button" id="btn-clear-rating" class="fc-btn fc-btn-danger">Clear Rating Popup</button>
+                <label class="fc-btn-sm fc-btn-outline" for="input-rating-png">Optional Sheet .png</label>
+                <input type="file" id="input-rating-png" accept="image/png,image/*" hidden>
+                <label class="fc-btn-sm fc-btn-outline" for="input-rating-xml">Optional Sheet .xml</label>
+                <input type="file" id="input-rating-xml" accept=".xml,text/xml,application/xml" hidden>
+                <button type="button" id="btn-toggle-rating" class="fc-btn-sm fc-btn-outline">Custom Rating Enabled: ON</button>
+                <button type="button" id="btn-clear-rating" class="fc-btn-sm fc-btn-danger">Clear All</button>
               </div>
               <div id="rating-status" class="fc-mono-box">Using built-in text rating popups.</div>
               <canvas id="rating-preview-canvas" width="520" height="100" class="fc-skin-preview"></canvas>

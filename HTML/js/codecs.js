@@ -523,11 +523,18 @@
       var durSec = (Math.max(0.05, ev.endStep - ev.startStep) * (FC.stepCrochetMs(chart.bpm) / 1000)).toFixed(3);
       var ease = luaEase[ev.easing] || "linear";
       lines.push("  if curStep == " + Math.round(ev.startStep) + " then -- " + ev.name);
+      if (ev.scrollMode && ev.scrollMode !== "INHERIT") {
+        lines.push("    setPropertyFromClass('ClientPrefs', 'downScroll', " + (ev.scrollMode === "DOWNSCROLL" ? "true" : "false") + ")");
+      }
+      if (ev.middlescrollMode && ev.middlescrollMode !== "INHERIT") {
+        lines.push("    setPropertyFromClass('ClientPrefs', 'middleScroll', " + (ev.middlescrollMode === "MIDDLESCROLL" ? "true" : "false") + ")");
+      }
       lanes.forEach(function (lane) {
         var tag = "fc_" + idx + "_" + lane;
-        if (ev.offsetX) lines.push("    noteTweenX('" + tag + "_x', " + lane + ", defaultStrumX[" + lane + "] + " + ev.offsetX + ", " + durSec + ", '" + ease + "')");
+        var sign = (ev.mutualMirror && lane >= 4) ? -1 : 1;
+        if (ev.offsetX) lines.push("    noteTweenX('" + tag + "_x', " + lane + ", defaultStrumX[" + lane + "] + " + (ev.offsetX * sign) + ", " + durSec + ", '" + ease + "')");
         if (ev.offsetY) lines.push("    noteTweenY('" + tag + "_y', " + lane + ", defaultStrumY[" + lane + "] + " + ev.offsetY + ", " + durSec + ", '" + ease + "')");
-        if (ev.angleDeg) lines.push("    noteTweenAngle('" + tag + "_ang', " + lane + ", " + ev.angleDeg + ", " + durSec + ", '" + ease + "')");
+        if (ev.angleDeg) lines.push("    noteTweenAngle('" + tag + "_ang', " + lane + ", " + (ev.angleDeg * sign) + ", " + durSec + ", '" + ease + "')");
         var strumAlpha = ev.strumsVisible === false ? 0 : (ev.alpha != null ? ev.alpha : 1);
         if (strumAlpha !== 1) lines.push("    noteTweenAlpha('" + tag + "_a', " + lane + ", " + strumAlpha + ", " + durSec + ", '" + ease + "')");
         if (ev.notesVisible === false) {

@@ -115,18 +115,26 @@
     for (var ki = 0; ki < keyframeChain.length; ki++) {
       var kf = keyframeChain[ki];
       if (currentStep < kf.startStep) break;
+      var mirrorSign = kf.mutualMirror && lane >= 4 ? -1 : 1;
 
-      var targetX = kf.offsetX || 0;
-      var targetY = kf.offsetY || 0;
-      var targetAngle = kf.angleDeg || 0;
+      var wavePhaseKf = secTime * (kf.waveSpeed || 1.5) * 2 * Math.PI + lanePhase;
+      var waveXKf = Math.sin(wavePhaseKf) * (kf.waveAmpX || 0) * mirrorSign;
+      var waveYKf = Math.cos(wavePhaseKf) * (kf.waveAmpY || 0);
+      var drunkXKf = Math.sin(secTime * 2.4 + lane * 0.65) * (kf.drunkAmp || 0) * mirrorSign;
+      var drunkYKf = Math.cos(secTime * 3.1 + lane * 0.9) * ((kf.drunkAmp || 0) * 0.6);
+
+      var targetX = (kf.offsetX || 0) * mirrorSign + waveXKf + drunkXKf;
+      var targetY = (kf.offsetY || 0) + waveYKf + drunkYKf;
+      var targetAngle = (kf.angleDeg || 0) * mirrorSign;
       var targetScaleX = kf.scaleX != null ? kf.scaleX : 1;
       var targetScaleY = kf.scaleY != null ? kf.scaleY : 1;
-      var targetAlpha = kf.alpha != null ? kf.alpha : 1;
-      var targetNoteAlpha = kf.noteAlpha != null ? kf.noteAlpha : 1;
       var targetNotesVis = kf.notesVisible !== false;
       var targetStrumsVis = kf.strumsVisible !== false;
+      var targetAlpha = targetStrumsVis ? (kf.alpha != null ? kf.alpha : 1) : 0;
+      var targetNoteAlpha = targetNotesVis ? (kf.noteAlpha != null ? kf.noteAlpha : 1) : 0;
 
-      if (kf.behavior === "STEP_INSTANT") {
+      var kfSpan = Math.max(0.01, (kf.endStep || (kf.startStep + 4)) - kf.startStep);
+      if (kf.behavior === "STEP_INSTANT" || currentStep >= kf.endStep) {
         kfX = targetX;
         kfY = targetY;
         kfAngle = targetAngle;
@@ -137,7 +145,6 @@
         kfNotesVisible = targetNotesVis;
         kfStrumsVisible = targetStrumsVis;
       } else {
-        var kfSpan = Math.max(0.25, (kf.endStep || (kf.startStep + 4)) - kf.startStep);
         var rawT = clamp01((currentStep - kf.startStep) / kfSpan);
         var easedT = applyEasing(kf.easing, rawT);
         kfX = lerp(kfX, targetX, easedT);
@@ -147,14 +154,10 @@
         kfScaleY = lerp(kfScaleY, targetScaleY, easedT);
         kfAlpha = lerp(kfAlpha, targetAlpha, easedT);
         kfNoteAlpha = lerp(kfNoteAlpha, targetNoteAlpha, easedT);
-        if (easedT >= 0.99 || (targetNotesVis && !kfNotesVisible && rawT > 0.05)) kfNotesVisible = targetNotesVis;
-        if (easedT >= 0.99 || (targetStrumsVis && !kfStrumsVisible && rawT > 0.05)) kfStrumsVisible = targetStrumsVis;
-      }
-
-      if ((kf.waveAmpX || 0) > 0 || (kf.waveAmpY || 0) > 0 || (kf.drunkAmp || 0) > 0) {
-        var wPhase = secTime * (kf.waveSpeed || 1.5) * 2 * Math.PI + lanePhase;
-        kfX += Math.sin(wPhase) * (kf.waveAmpX || 0) + Math.sin(secTime * 2.4 + lane * 0.65) * (kf.drunkAmp || 0);
-        kfY += Math.cos(wPhase) * (kf.waveAmpY || 0) + Math.cos(secTime * 3.1 + lane * 0.9) * ((kf.drunkAmp || 0) * 0.6);
+        if (!targetNotesVis && rawT >= 0.999) kfNotesVisible = false;
+        else if (targetNotesVis) kfNotesVisible = true;
+        if (!targetStrumsVis && rawT >= 0.999) kfStrumsVisible = false;
+        else if (targetStrumsVis) kfStrumsVisible = true;
       }
     }
 
@@ -197,39 +200,93 @@
 
       if (weight <= 0.0001) continue;
 
+      var evMirrorSign = ev.mutualMirror && lane >= 4 ? -1 : 1;
       var wavePhase = secTime * (ev.waveSpeed || 1.5) * 2 * Math.PI + lanePhase;
-      var waveX = Math.sin(wavePhase) * (ev.waveAmpX || 0);
+      var waveX = Math.sin(wavePhase) * (ev.waveAmpX || 0) * evMirrorSign;
       var waveY = Math.cos(wavePhase) * (ev.waveAmpY || 0);
-      var drunkX = Math.sin(secTime * 2.4 + lane * 0.65) * (ev.drunkAmp || 0);
+      var drunkX = Math.sin(secTime * 2.4 + lane * 0.65) * (ev.drunkAmp || 0) * evMirrorSign;
       var drunkY = Math.cos(secTime * 3.1 + lane * 0.9) * ((ev.drunkAmp || 0) * 0.6);
 
-      addX += ((ev.offsetX || 0) + waveX + drunkX) * weight;
+      addX += ((ev.offsetX || 0) * evMirrorSign + waveX + drunkX) * weight;
       addY += ((ev.offsetY || 0) + waveY + drunkY) * weight;
-      addAngle += (ev.angleDeg || 0) * weight;
+      addAngle += (ev.angleDeg || 0) * evMirrorSign * weight;
       multScaleX *= 1 + ((ev.scaleX != null ? ev.scaleX : 1) - 1) * weight;
       multScaleY *= 1 + ((ev.scaleY != null ? ev.scaleY : 1) - 1) * weight;
       multAlpha *= 1 + ((ev.alpha != null ? ev.alpha : 1) - 1) * weight;
       multNoteAlpha *= 1 + ((ev.noteAlpha != null ? ev.noteAlpha : 1) - 1) * weight;
-      if (ev.notesVisible === false && weight > 0.5) envNotesVis = false;
-      if (ev.strumsVisible === false && weight > 0.5) envStrumsVis = false;
+      if (ev.notesVisible === false && weight >= 0.98) envNotesVis = false;
+      if (ev.strumsVisible === false && weight >= 0.98) envStrumsVis = false;
     }
 
     return {
       offsetX: kfX + addX,
       offsetY: kfY + addY,
       angleDeg: kfAngle + addAngle,
-      scaleX: Math.max(0.1, Math.min(3.5, kfScaleX * multScaleX)),
-      scaleY: Math.max(0.1, Math.min(3.5, kfScaleY * multScaleY)),
-      alpha: clamp01(kfAlpha * multAlpha),
-      noteAlpha: clamp01(kfNoteAlpha * multNoteAlpha),
+      scaleX: Math.max(0.05, Math.min(8.0, kfScaleX * multScaleX)),
+      scaleY: Math.max(0.05, Math.min(8.0, kfScaleY * multScaleY)),
+      alpha: kfStrumsVisible && envStrumsVis ? clamp01(kfAlpha * multAlpha) : 0,
+      noteAlpha: kfNotesVisible && envNotesVis ? clamp01(kfNoteAlpha * multNoteAlpha) : 0,
       notesVisible: kfNotesVisible && envNotesVis,
       strumsVisible: kfStrumsVisible && envStrumsVis
+    };
+  }
+
+  function evaluateLayoutState(currentStep, baseDownscroll, baseMiddlescroll, events) {
+    var downBlend = baseDownscroll ? 1 : 0;
+    var midBlend = baseMiddlescroll ? 1 : 0;
+    var sorted = (events || []).slice().sort(function (a, b) {
+      return (a.startStep - b.startStep) || (a.endStep - b.endStep);
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      var ev = sorted[i];
+      if (currentStep < ev.startStep) continue;
+      var span = Math.max(0.01, (ev.endStep || (ev.startStep + 1)) - ev.startStep);
+      var factor = 0;
+      if (ev.behavior === "STEP_INSTANT") {
+        factor = 1;
+      } else if (ev.behavior === "KEYFRAME_EASE" || ev.behavior === "TWEEN_HOLD") {
+        factor = currentStep >= ev.endStep ? 1 : applyEasing(ev.easing, clamp01((currentStep - ev.startStep) / span));
+      } else if (ev.behavior === "ACTIVE_WINDOW") {
+        if (currentStep <= ev.endStep) {
+          var localT = clamp01((currentStep - ev.startStep) / span);
+          if (localT < 0.15) factor = applyEasing(ev.easing, localT / 0.15);
+          else if (localT > 0.85) factor = applyEasing(ev.easing, (1 - localT) / 0.15);
+          else factor = 1;
+        }
+      } else if (ev.behavior === "PING_PONG") {
+        if (currentStep <= ev.endStep) {
+          var half = span / 2;
+          var dist = currentStep - ev.startStep;
+          factor = dist <= half
+            ? applyEasing(ev.easing, dist / half)
+            : applyEasing(ev.easing, 1 - (dist - half) / half);
+        }
+      }
+      if (ev.scrollMode === "DOWNSCROLL") downBlend = lerp(downBlend, 1, factor);
+      else if (ev.scrollMode === "UPSCROLL") downBlend = lerp(downBlend, 0, factor);
+
+      if (ev.middlescrollMode === "MIDDLESCROLL") midBlend = lerp(midBlend, 1, factor);
+      else if (ev.middlescrollMode === "SIDESCROLL") midBlend = lerp(midBlend, 0, factor);
+    }
+    var cDown = clamp01(downBlend);
+    var cMid = clamp01(midBlend);
+    return {
+      downscroll: cDown >= 0.5,
+      downscrollBlend: cDown,
+      middlescroll: cMid >= 0.5,
+      middlescrollBlend: cMid
     };
   }
 
   var MOD_PRESETS = [
     "Keyframe Slide",
     "Reset All",
+    "Mutual Mirror Squeeze",
+    "Mutual Orbit Swap",
+    "To Downscroll",
+    "To Upscroll",
+    "To Middlescroll",
+    "To Sidescroll",
     "Opp to BF Side",
     "BF to Opp Side",
     "Spiral Vortex",
@@ -258,6 +315,9 @@
       name: presetName,
       target: "ALL",
       targetLanes: [],
+      mutualMirror: false,
+      scrollMode: "INHERIT",
+      middlescrollMode: "INHERIT",
       startStep: safeStart,
       endStep: safeStart + 16,
       easing: "SINE_IN_OUT",
@@ -277,6 +337,50 @@
       strumsVisible: true
     };
     switch (presetName) {
+      case "Mutual Mirror Squeeze":
+        base.target = "ALL";
+        base.targetLanes = [0, 1, 2, 3, 4, 5, 6, 7];
+        base.mutualMirror = true;
+        base.endStep = safeStart + 16;
+        base.easing = "BACK_OUT";
+        base.behavior = "PING_PONG";
+        base.offsetX = 140;
+        base.offsetY = -20;
+        break;
+      case "Mutual Orbit Swap":
+        base.target = "ALL";
+        base.targetLanes = [0, 1, 2, 3, 4, 5, 6, 7];
+        base.mutualMirror = true;
+        base.endStep = safeStart + 16;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.offsetX = 576;
+        base.angleDeg = 180;
+        break;
+      case "To Downscroll":
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.scrollMode = "DOWNSCROLL";
+        break;
+      case "To Upscroll":
+        base.endStep = safeStart + 1;
+        base.easing = "LINEAR";
+        base.behavior = "STEP_INSTANT";
+        base.scrollMode = "UPSCROLL";
+        break;
+      case "To Middlescroll":
+        base.endStep = safeStart + 12;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.middlescrollMode = "MIDDLESCROLL";
+        break;
+      case "To Sidescroll":
+        base.endStep = safeStart + 12;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.middlescrollMode = "SIDESCROLL";
+        break;
       case "Keyframe Slide":
         base.endStep = safeStart + 16;
         base.easing = "BACK_OUT";
@@ -445,5 +549,6 @@
   FC.eventMatchesLane = eventMatchesLane;
   FC.effectiveLanesForEvent = effectiveLanesForEvent;
   FC.evaluateLaneTransform = evaluateLaneTransform;
+  FC.evaluateLayoutState = evaluateLayoutState;
   FC.createPresetEvent = createPresetEvent;
 })(window.FunkinChart = window.FunkinChart || {});

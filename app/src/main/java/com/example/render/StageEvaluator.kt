@@ -1,10 +1,14 @@
 package com.example.render
 
+import com.example.model.CustomHudConfig
 import com.example.model.FnfChart
 import com.example.model.FnfNote
+import com.example.model.IconBopStyle
 import com.example.model.NoteTypeOption
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.sin
 
 data class LaneHitState(
@@ -29,6 +33,8 @@ data class StageEventEffects(
   val bannerText: String? = null,
   val noteAlphaMult: FloatArray = FloatArray(8) { 1f },
   val notesVisible: BooleanArray = BooleanArray(8) { true },
+  val oppIconOverride: String? = null,
+  val bfIconOverride: String? = null,
 )
 
 data class HudStats(
@@ -257,9 +263,11 @@ object StageEvaluator {
   ): HudStats {
     var hp = 1.0f
     var combo = 0
+    var hits = 0
     var score = 0
     var misses = 0
     var lastHitAge = 9999.0
+    var lastRating = "Ready"
 
     for (note in allNotes) {
       if (note.strumTimeMs > timeMs) break
@@ -271,6 +279,7 @@ object StageEvaluator {
           combo = 0
           misses++
           score = (score - 100).coerceAtLeast(0)
+          lastRating = "Miss"
         } else {
           val holdBonus = if (note.sustainLengthMs > 10.0) {
             val heldFrac = ((timeMs - note.strumTimeMs) / note.sustainLengthMs).coerceIn(0.0, 1.0).toFloat()
@@ -281,7 +290,9 @@ object StageEvaluator {
           }
           hp = (hp + 0.045f + holdBonus).coerceAtMost(1.96f)
           combo++
+          hits++
           score += 350
+          lastRating = "Sick!!"
         }
       } else {
         if (hp > 0.3f) {
@@ -289,22 +300,15 @@ object StageEvaluator {
         }
       }
     }
-    val totalJudged = combo + misses
-    val acc = if (totalJudged == 0) 100f else (combo.toFloat() / totalJudged.toFloat()) * 100f
-    val rating = when {
-      misses == 0 && combo == 0 -> "Ready"
-      misses == 0 -> "Sick!!"
-      acc >= 90f -> "Good!"
-      acc >= 75f -> "Bad"
-      else -> "Clear"
-    }
+    val totalJudged = hits + misses
+    val acc = if (totalJudged == 0) 100f else (hits.toFloat() / totalJudged.toFloat()) * 100f
     return HudStats(
       hp = hp,
       combo = combo,
       score = score,
       misses = misses,
       accuracyPct = acc,
-      ratingLabel = rating,
+      ratingLabel = lastRating,
       lastHitAgeMs = lastHitAge,
     )
   }
@@ -333,13 +337,15 @@ object StageEvaluator {
     var banner: String? = null
     val noteAlphaMult = FloatArray(8) { 1f }
     val notesVisible = BooleanArray(8) { true }
+    var oppIconOverride: String? = null
+    var bfIconOverride: String? = null
 
     for (ev in chart.events) {
       val dt = timeMs - ev.timeMs
       if (dt < 0.0) continue
       val key = ev.eventName.lowercase()
 
-      // Persistent state events (visibility & opacity) apply from ev.timeMs onward
+      // Persistent state events apply from ev.timeMs onward
       if (key.contains("visibility")) {
         val lanes = parseTargetLanesMask(ev.value1)
         val vis = !(ev.value2.equals("false", true) || ev.value2.equals("0", true) || ev.value2.equals("hide", true) || ev.value2.equals("invisible", true))
@@ -351,6 +357,22 @@ object StageEvaluator {
         val alphaVal = ev.value2.trim().toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f
         for (l in lanes) {
           noteAlphaMult[l] = alphaVal
+        }
+      } else if (key.contains("change icon") || key.contains("change health icon") || key == "swap icon") {
+        val side = ev.value1.trim().lowercase()
+        val token = ev.value2.trim()
+        val resolved = if (token.isBlank() || token.equals("default", true) || token.equals("reset", true) || token.equals("main", true)) {
+          null
+        } else {
+          token
+        }
+        when {
+          side == "bf" || side == "p1" || side == "player" || side == "boyfriend" -> bfIconOverride = resolved
+          side == "both" || side == "all" -> {
+            oppIconOverride = resolved
+            bfIconOverride = resolved
+          }
+          else -> oppIconOverride = resolved
         }
       }
 
@@ -386,6 +408,51 @@ object StageEvaluator {
       bannerText = banner,
       noteAlphaMult = noteAlphaMult,
       notesVisible = notesVisible,
+      oppIconOverride = oppIconOverride,
+      bfIconOverride = bfIconOverride,
+    )
+  }
+
+  /** Computes (centerX, scaleMult, alphaMult) for each lane 0..7 supporting smooth Middlescroll blend. */
+  fun laneGeometryBlended(
+    lane: Int,
+    width: Float,
+    laneSpacing: Float,
+    middlescrollBlend: Float,
+    showOpponent: Boolean,
+    showPlayer: Boolean,
+  ): Triple<Float, Float, Float> {
+    val local = lane % 4
+    val isPlayer = lane >= 4
+    val t = middlescrollBlend.coerceIn(0f, 1f)
+
+    val oppCenterX = if (showPlayer) width * 0.27f else width * 0.5f
+    val bfCenterX = if (showOpponent) width * 0.73f else width * 0.5f
+    val sideX = (if (isPlayer) bfCenterX else oppCenterX) + (local - 1.5f) * laneSpacing
+
+    val midX: Float
+    val midScale: Float
+    val midAlpha: Float
+    if (isPlayer) {
+      midX = width * 0.5f + (local - 1.5f) * laneSpacing
+      midScale = 1f
+      midAlpha = 1f
+    } else {
+      val oppScale = 0.72f
+      val oppSpacing = laneSpacing * oppScale
+      midX = if (local < 2) {
+        width * 0.13f + (local - 0.5f) * oppSpacing
+      } else {
+        width * 0.87f + (local - 2.5f) * oppSpacing
+      }
+      midScale = oppScale
+      midAlpha = 0.42f
+    }
+
+    return Triple(
+      sideX + (midX - sideX) * t,
+      1f + (midScale - 1f) * t,
+      1f + (midAlpha - 1f) * t,
     )
   }
 
@@ -397,28 +464,64 @@ object StageEvaluator {
     middlescroll: Boolean,
     showOpponent: Boolean,
     showPlayer: Boolean,
-  ): Triple<Float, Float, Float> {
-    val local = lane % 4
-    val isPlayer = lane >= 4
-    if (!middlescroll) {
-      val oppCenterX = if (showPlayer) width * 0.27f else width * 0.5f
-      val bfCenterX = if (showOpponent) width * 0.73f else width * 0.5f
-      val cx = if (isPlayer) bfCenterX else oppCenterX
-      return Triple(cx + (local - 1.5f) * laneSpacing, 1f, 1f)
-    }
+  ): Triple<Float, Float, Float> =
+    laneGeometryBlended(
+      lane = lane,
+      width = width,
+      laneSpacing = laneSpacing,
+      middlescrollBlend = if (middlescroll) 1f else 0f,
+      showOpponent = showOpponent,
+      showPlayer = showPlayer,
+    )
 
-    // Middlescroll: Player strums centered at width * 0.5; Opponent split softly left/right
-    return if (isPlayer) {
-      Triple(width * 0.5f + (local - 1.5f) * laneSpacing, 1f, 1f)
-    } else {
-      val oppScale = 0.72f
-      val oppSpacing = laneSpacing * oppScale
-      val x = if (local < 2) {
-        width * 0.13f + (local - 0.5f) * oppSpacing
-      } else {
-        width * 0.87f + (local - 2.5f) * oppSpacing
-      }
-      Triple(x, oppScale, 0.42f)
+  data class IconBopTransform(
+    val scale: Float,
+    val oppTiltDeg: Float,
+    val bfTiltDeg: Float,
+  )
+
+  fun computeIconBop(
+    timeMs: Double,
+    effectiveBpm: Float,
+    hud: CustomHudConfig,
+  ): IconBopTransform {
+    val beats = hud.iconBopBeats.coerceIn(1, 4)
+    val intervalMs = (FnfChart.beatCrochetMs(effectiveBpm) * beats).coerceAtLeast(120.0)
+    val safeTime = timeMs.coerceAtLeast(0.0)
+    val beatIdx = floor(safeTime / intervalMs).toInt()
+    val frac = ((safeTime % intervalMs) / intervalMs).toFloat().coerceIn(0f, 1f)
+    val env = when (hud.iconBopStyle) {
+      IconBopStyle.CLASSIC -> (1f - frac).coerceIn(0f, 1f)
+      IconBopStyle.PSYCH_TILT -> (1f - frac).coerceIn(0f, 1f).pow(1.6f)
+      IconBopStyle.SNAP -> if (frac < 0.25f) 1f - frac / 0.25f else 0f
+      IconBopStyle.SINE -> ((cos(frac * PI) + 1.0) * 0.5).toFloat()
+    }
+    val strength = hud.iconBopStrength.coerceIn(0f, 0.7f)
+    val scale = 1f + strength * env
+    val altSign = if (beatIdx % 2 == 0) 1f else -1f
+    val tilt = hud.iconBopTiltDeg.coerceIn(0f, 30f) * env * altSign
+    return IconBopTransform(
+      scale = scale,
+      oppTiltDeg = -tilt,
+      bfTiltDeg = tilt,
+    )
+  }
+
+  fun resolveCharacterColorArgb(token: String?, fallbackArgb: Int): Int {
+    val key = token?.trim()?.lowercase().orEmpty()
+    if (key.isEmpty()) return fallbackArgb
+    return when {
+      key.contains("pico") -> 0xFFB7D855.toInt()
+      key.contains("mom") -> 0xFFD8558E.toInt()
+      key.contains("spooky") || key.contains("skid") || key.contains("pump") -> 0xFFD57E00.toInt()
+      key.contains("senpai") -> 0xFFFFAA6F.toInt()
+      key.contains("spirit") -> 0xFFFF3C6E.toInt()
+      key.contains("tank") -> 0xFF565864.toInt()
+      key.contains("gf") || key.contains("girlfriend") -> 0xFFA5004D.toInt()
+      key.contains("dad") || key.contains("daddy") -> 0xFFAF66CE.toInt()
+      key.contains("bf") || key.contains("boyfriend") -> 0xFF31B0D1.toInt()
+      key.contains("gold") || key.contains("alt") -> 0xFFFFCC33.toInt()
+      else -> fallbackArgb
     }
   }
 }

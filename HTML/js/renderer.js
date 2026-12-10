@@ -93,6 +93,19 @@
     ctx.restore();
   }
 
+  function drawIndividualSprite(ctx, img, cx, cy, targetHeight, alpha) {
+    if (!img) return;
+    var w = Math.max(1, img.width);
+    var h = Math.max(1, img.height);
+    var aspect = w / h;
+    var drawH = targetHeight;
+    var drawW = drawH * aspect;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha != null ? alpha : 1));
+    ctx.drawImage(img, 0, 0, w, h, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
   // Smooth continuous integral timeline for "Change Scroll Speed" events
   function createScrollTimeline(chart) {
     var baseSpeed = Math.max(0.2, Math.min(10, chart.speed || 2.4));
@@ -294,6 +307,8 @@
     var bannerText = null;
     var hiddenNoteLanes = {};
     var laneNoteAlpha = {};
+    var oppIconOverride = null;
+    var bfIconOverride = null;
     var evList = chart.events || [];
 
     for (var i = 0; i < evList.length; i++) {
@@ -302,20 +317,33 @@
       if (dt < 0) continue;
       var key = String(ev.eventName || "").toLowerCase();
 
-      if (key === "set note visibility" || key === "notes visible") {
+      if (key === "set note visibility" || key === "notes visible" || key.indexOf("visibility") >= 0) {
         var visLanes = parseEventLanes(ev.value1);
-        var isVisible = String(ev.value2 || "").toLowerCase() === "true" || String(ev.value2 || "") === "1" || String(ev.value2 || "").toLowerCase() === "show";
+        var val2L = String(ev.value2 || "").toLowerCase();
+        var isVisible = !(val2L === "false" || val2L === "0" || val2L === "hide" || val2L === "invisible");
         for (var vi = 0; vi < visLanes.length; vi++) {
           if (isVisible) delete hiddenNoteLanes[visLanes[vi]];
           else hiddenNoteLanes[visLanes[vi]] = true;
         }
-      } else if (key === "set note opacity" || key === "note alpha") {
+      } else if (key === "set note opacity" || key === "note alpha" || key.indexOf("opacity") >= 0 || key.indexOf("alpha") >= 0) {
         var opLanes = parseEventLanes(ev.value1);
         var aVal = parseFloat(ev.value2);
         if (isNaN(aVal)) aVal = 1.0;
         aVal = Math.max(0, Math.min(1, aVal));
         for (var oi = 0; oi < opLanes.length; oi++) {
           laneNoteAlpha[opLanes[oi]] = aVal;
+        }
+      } else if (key.indexOf("change icon") >= 0 || key.indexOf("change health icon") >= 0 || key === "swap icon") {
+        var side = String(ev.value1 || "").trim().toLowerCase();
+        var token = String(ev.value2 || "").trim();
+        var resolved = (!token || token.toLowerCase() === "default" || token.toLowerCase() === "reset" || token.toLowerCase() === "main") ? null : token;
+        if (side === "bf" || side === "p1" || side === "player" || side === "boyfriend") {
+          bfIconOverride = resolved;
+        } else if (side === "both" || side === "all") {
+          oppIconOverride = resolved;
+          bfIconOverride = resolved;
+        } else {
+          oppIconOverride = resolved;
         }
       }
 
@@ -345,28 +373,84 @@
       flashAlpha: Math.max(0, Math.min(0.85, flashAlpha)),
       bannerText: bannerText,
       hiddenNoteLanes: hiddenNoteLanes,
-      laneNoteAlpha: laneNoteAlpha
+      laneNoteAlpha: laneNoteAlpha,
+      oppIconOverride: oppIconOverride,
+      bfIconOverride: bfIconOverride
+    };
+  }
+
+  function laneGeometryBlended(lane, width, laneSpacing, middlescrollBlend, showOpponent, showPlayer) {
+    var local = lane % 4;
+    var isPlayer = lane >= 4;
+    var t = Math.max(0, Math.min(1, middlescrollBlend || 0));
+
+    var oppCenterX = showPlayer ? width * 0.27 : width * 0.5;
+    var bfCenterX = showOpponent ? width * 0.73 : width * 0.5;
+    var sideX = (isPlayer ? bfCenterX : oppCenterX) + (local - 1.5) * laneSpacing;
+
+    var midX, midScale, midAlpha;
+    if (isPlayer) {
+      midX = width * 0.5 + (local - 1.5) * laneSpacing;
+      midScale = 1;
+      midAlpha = 1;
+    } else {
+      var oppScale = 0.72;
+      var oppSpacing = laneSpacing * oppScale;
+      midX = local < 2
+        ? width * 0.13 + (local - 0.5) * oppSpacing
+        : width * 0.87 + (local - 2.5) * oppSpacing;
+      midScale = oppScale;
+      midAlpha = 0.42;
+    }
+
+    return {
+      x: sideX + (midX - sideX) * t,
+      scaleMult: 1 + (midScale - 1) * t,
+      alphaMult: 1 + (midAlpha - 1) * t
     };
   }
 
   function laneGeometry(lane, width, laneSpacing, middlescroll, showOpponent, showPlayer) {
-    var local = lane % 4;
-    var isPlayer = lane >= 4;
-    if (!middlescroll) {
-      var oppCenterX = showPlayer ? width * 0.27 : width * 0.5;
-      var bfCenterX = showOpponent ? width * 0.73 : width * 0.5;
-      var cx = isPlayer ? bfCenterX : oppCenterX;
-      return { x: cx + (local - 1.5) * laneSpacing, scaleMult: 1, alphaMult: 1 };
-    }
-    if (isPlayer) {
-      return { x: width * 0.5 + (local - 1.5) * laneSpacing, scaleMult: 1, alphaMult: 1 };
-    }
-    var oppScale = 0.72;
-    var oppSpacing = laneSpacing * oppScale;
-    var x = local < 2
-      ? width * 0.13 + (local - 0.5) * oppSpacing
-      : width * 0.87 + (local - 2.5) * oppSpacing;
-    return { x: x, scaleMult: oppScale, alphaMult: 0.42 };
+    return laneGeometryBlended(lane, width, laneSpacing, middlescroll ? 1 : 0, showOpponent, showPlayer);
+  }
+
+  function computeIconBop(timeMs, effectiveBpm, hud) {
+    var h = hud || {};
+    var beats = Math.max(1, Math.min(4, Math.round(h.iconBopBeats != null ? h.iconBopBeats : 1)));
+    var beatCrochet = 60000 / Math.max(1, effectiveBpm || 120);
+    var intervalMs = Math.max(120, beatCrochet * beats);
+    var safeTime = Math.max(0, timeMs || 0);
+    var beatIdx = Math.floor(safeTime / intervalMs);
+    var frac = Math.max(0, Math.min(1, (safeTime % intervalMs) / intervalMs));
+    var style = h.iconBopStyle || "CLASSIC";
+    var env;
+    if (style === "PSYCH_TILT") env = Math.pow(Math.max(0, 1 - frac), 1.6);
+    else if (style === "SNAP") env = frac < 0.25 ? 1 - frac / 0.25 : 0;
+    else if (style === "SINE") env = (Math.cos(frac * Math.PI) + 1) * 0.5;
+    else env = Math.max(0, 1 - frac);
+
+    var strength = Math.max(0, Math.min(0.7, h.iconBopStrength != null ? h.iconBopStrength : 0.16));
+    var scale = 1 + strength * env;
+    var altSign = beatIdx % 2 === 0 ? 1 : -1;
+    var tiltDeg = Math.max(0, Math.min(30, h.iconBopTiltDeg != null ? h.iconBopTiltDeg : 8));
+    var tilt = tiltDeg * env * altSign;
+    return { scale: scale, oppTiltDeg: -tilt, bfTiltDeg: tilt };
+  }
+
+  function resolveCharacterColorHex(token, fallbackHex) {
+    var key = String(token || "").trim().toLowerCase();
+    if (!key) return fallbackHex;
+    if (key.indexOf("pico") >= 0) return "#B7D855";
+    if (key.indexOf("mom") >= 0) return "#D8558E";
+    if (key.indexOf("spooky") >= 0 || key.indexOf("skid") >= 0 || key.indexOf("pump") >= 0) return "#D57E00";
+    if (key.indexOf("senpai") >= 0) return "#FFAA6F";
+    if (key.indexOf("spirit") >= 0) return "#FF3C6E";
+    if (key.indexOf("tank") >= 0) return "#565864";
+    if (key.indexOf("gf") >= 0 || key.indexOf("girlfriend") >= 0) return "#A5004D";
+    if (key.indexOf("dad") >= 0 || key.indexOf("daddy") >= 0) return "#AF66CE";
+    if (key.indexOf("bf") >= 0 || key.indexOf("boyfriend") >= 0) return "#31B0D1";
+    if (key.indexOf("gold") >= 0 || key.indexOf("alt") >= 0) return "#FFCC33";
+    return fallbackHex;
   }
 
   function renderStageFrame(canvas, opts) {
@@ -394,14 +478,21 @@
     var noteRadius = 46 * unitScale;
     var spriteTargetPx = 108 * unitScale;
     var laneSpacing = 112 * unitScale;
-    var strumY = downscroll ? height - 135 * unitScale : 120 * unitScale;
-    var scrollSign = downscroll ? -1 : 1;
 
     var timeline = createScrollTimeline(chart);
     var pxPerUnitSpeedMs = 0.45 * unitScale;
     var curIntegral = timeline.cumulativeSpeedTime(timeMs);
 
     var currentStep = chart.timeToStep(timeMs);
+    var layoutState = FC.evaluateLayoutState
+      ? FC.evaluateLayoutState(currentStep, downscroll, middlescroll, events)
+      : { downscroll: downscroll, downscrollBlend: downscroll ? 1 : 0, middlescroll: middlescroll, middlescrollBlend: middlescroll ? 1 : 0 };
+    var effDownscroll = layoutState.downscroll;
+    var upStrumY = 120 * unitScale;
+    var downStrumY = height - 135 * unitScale;
+    var strumY = upStrumY + (downStrumY - upStrumY) * layoutState.downscrollBlend;
+    var scrollSign = effDownscroll ? -1 : 1;
+
     var allNotes = chart.allNotesSorted();
     var songEffects = evaluateSongEvents(chart, timeMs);
     var hudStats = evaluateHudStats(allNotes, timeMs);
@@ -416,7 +507,7 @@
       if (lane < 4 && !showOpponent) continue;
       if (lane >= 4 && !showPlayer) continue;
 
-      var geom = laneGeometry(lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
+      var geom = laneGeometryBlended(lane, width, laneSpacing, layoutState.middlescrollBlend, showOpponent, showPlayer);
       var transform = FC.evaluateLaneTransform(lane, timeMs, currentStep, events);
       if (transform.strumsVisible === false) continue;
       var effectiveAlpha = Math.max(0, Math.min(1, transform.alpha * geom.alphaMult));
@@ -478,7 +569,7 @@
       var noteEndMs = note.strumTimeMs + (note.sustainLengthMs || 0);
       if (noteEndMs < timeMs - 260 || note.strumTimeMs > timeMs + lookAheadMs) continue;
 
-      var nGeom = laneGeometry(note.lane, width, laneSpacing, middlescroll, showOpponent, showPlayer);
+      var nGeom = laneGeometryBlended(note.lane, width, laneSpacing, layoutState.middlescrollBlend, showOpponent, showPlayer);
       var tr = FC.evaluateLaneTransform(note.lane, timeMs, currentStep, events);
       if (tr.notesVisible === false) continue;
 
@@ -513,8 +604,8 @@
           var halfW = holdW / 2;
           var rawEndH = endSub ? (endSub.height / Math.max(1, endSub.width)) * holdW : 0;
           var endCapH = Math.min(rawEndH, totalSpan);
-          var bodyTop = downscroll ? topY + endCapH : topY;
-          var bodyBottom = downscroll ? bottomY : Math.max(bodyTop, bottomY - endCapH);
+          var bodyTop = effDownscroll ? topY + endCapH : topY;
+          var bodyBottom = effDownscroll ? bottomY : Math.max(bodyTop, bottomY - endCapH);
 
           ctx.save();
           ctx.globalAlpha = effAlpha * 0.88;
@@ -524,7 +615,7 @@
           }
           if (endSub && endCapH > 1) {
             ctx.save();
-            if (downscroll) {
+            if (effDownscroll) {
               ctx.translate(noteX, topY + endCapH / 2);
               ctx.scale(1, -1);
               ctx.drawImage(noteskin.image, endSub.x, endSub.y, endSub.width, endSub.height, -halfW, -endCapH / 2, holdW, endCapH);
@@ -599,7 +690,7 @@
         var splash = evaluateLaneSplash(sl, allNotes, timeMs);
         if (!splash.active) continue;
 
-        var sGeom = laneGeometry(sl, width, laneSpacing, middlescroll, showOpponent, showPlayer);
+        var sGeom = laneGeometryBlended(sl, width, laneSpacing, layoutState.middlescrollBlend, showOpponent, showPlayer);
         var sTr = FC.evaluateLaneTransform(sl, timeMs, currentStep, events);
         if (sTr.strumsVisible === false) continue;
         var sAlpha = Math.max(0, Math.min(1, sTr.alpha * sGeom.alphaMult));
@@ -649,18 +740,19 @@
 
     ctx.restore();
 
-    // 4. Optional 2021 FNF Health Bar, Custom Icons & HUD
+    // 4. Optional 2021 FNF Health Bar, Icons, Bop, Change Icon, Score Digits & Rating Popups
     if (showHealthBar) {
-      var barW = Math.min(560 * unitScale, width * 0.6);
-      var barH = 18 * unitScale;
+      var baseBarW = Math.min(560 * unitScale, width * 0.6);
+      var barW = Math.max(80, Math.min(width * 0.94, baseBarW * Math.max(0.35, Math.min(1.85, customHud.barLengthScale != null ? customHud.barLengthScale : 1))));
+      var barH = 18 * unitScale * Math.max(0.5, Math.min(2.2, customHud.barHeightScale != null ? customHud.barHeightScale : 1));
       var centerX = width / 2;
-      var barY = downscroll ? 56 * unitScale : height - 56 * unitScale;
+      var barY = effDownscroll ? 56 * unitScale : height - 56 * unitScale;
       var barLeft = centerX - barW / 2;
       var oppRatio = Math.max(0.03, Math.min(0.97, 1 - hudStats.hp / 2));
       var oppW = barW * oppRatio;
       var splitX = barLeft + oppW;
-      var oppColor = customHud.oppBarColor || "#AF66CE";
-      var bfColor = customHud.bfBarColor || "#31B0D1";
+      var oppColor = resolveCharacterColorHex(songEffects.oppIconOverride, customHud.oppBarColor || "#AF66CE");
+      var bfColor = resolveCharacterColorHex(songEffects.bfIconOverride, customHud.bfBarColor || "#31B0D1");
 
       // Song Time Bar
       if (customHud.showTimeBar !== false) {
@@ -669,7 +761,7 @@
         var tbW = Math.min(340 * unitScale, width * 0.42);
         var tbH = 11 * unitScale;
         var tbX = centerX - tbW / 2;
-        var tbY = downscroll ? height - 30 * unitScale : 16 * unitScale;
+        var tbY = effDownscroll ? height - 30 * unitScale : 16 * unitScale;
 
         ctx.save();
         drawRoundedRect(ctx, tbX - 3 * unitScale, tbY - 3 * unitScale, tbW + 6 * unitScale, tbH + 6 * unitScale, 4 * unitScale);
@@ -677,7 +769,7 @@
         ctx.fill();
         ctx.fillStyle = "#222434";
         ctx.fillRect(tbX, tbY, tbW, tbH);
-        ctx.fillStyle = "#FFFFFF";
+        ctx.fillStyle = bfColor;
         ctx.fillRect(tbX, tbY, tbW * frac, tbH);
         ctx.font = "bold " + Math.round(12 * unitScale) + "px monospace";
         ctx.textAlign = "center";
@@ -685,7 +777,7 @@
         var mStr = String(Math.floor(remSec / 60));
         var sStr = String(remSec % 60).padStart(2, "0");
         ctx.fillStyle = "#FFFFFF";
-        ctx.fillText(chart.songName + " (" + mStr + ":" + sStr + ")", centerX, tbY + (downscroll ? -8 * unitScale : tbH + 14 * unitScale));
+        ctx.fillText(chart.songName + " (" + mStr + ":" + sStr + ")", centerX, tbY + (effDownscroll ? -8 * unitScale : tbH + 14 * unitScale));
         ctx.restore();
       }
 
@@ -699,82 +791,114 @@
       ctx.fillStyle = bfColor;
       ctx.fillRect(splitX, barY, barW - oppW, barH);
 
-      var beatMs = 60000 / Math.max(1, chart.effectiveBpmAt(timeMs));
-      var beatFrac = (timeMs % beatMs) / beatMs;
-      var pulse = 1 + 0.16 * Math.max(0, 1 - beatFrac);
+      var bop = computeIconBop(timeMs, chart.effectiveBpmAt(timeMs), customHud);
       var iconY = barY + barH / 2;
+      var iconScaleMult = Math.max(0.45, Math.min(2.4, customHud.iconSizeScale != null ? customHud.iconSizeScale : 1));
+      var iconTarget = 64 * unitScale * iconScaleMult * bop.scale;
+      var iconGap = 30 * unitScale * Math.max(0.8, iconScaleMult);
       var oppLosing = hudStats.hp >= 1.6;
       var oppWinning = hudStats.hp <= 0.4;
       var bfLosing = hudStats.hp <= 0.4;
       var bfWinning = hudStats.hp >= 1.6;
 
-      var oppChosen = oppWinning && customHud.oppWinIcon
-        ? { img: customHud.oppWinIcon, single: true }
-        : (oppLosing && customHud.oppLoseIcon
-          ? { img: customHud.oppLoseIcon, single: true }
-          : (customHud.oppIcon ? { img: customHud.oppIcon, single: false } : null));
+      var oppChosen = songEffects.oppIconOverride && customHud.oppAltIcon
+        ? { img: customHud.oppAltIcon, single: true }
+        : (oppWinning && customHud.oppWinIcon
+          ? { img: customHud.oppWinIcon, single: true }
+          : (oppLosing && customHud.oppLoseIcon
+            ? { img: customHud.oppLoseIcon, single: true }
+            : (customHud.oppIcon && !songEffects.oppIconOverride ? { img: customHud.oppIcon, single: false } : null)));
 
+      var oppCx = splitX - iconGap;
+      ctx.save();
+      ctx.translate(oppCx, iconY);
+      ctx.rotate((bop.oppTiltDeg * Math.PI) / 180);
       if (oppChosen) {
         drawHealthIcon(
           ctx,
           oppChosen.img,
-          splitX - 30 * unitScale,
-          iconY,
-          64 * unitScale * pulse,
+          0,
+          0,
+          iconTarget,
           oppChosen.single ? false : oppLosing,
           oppChosen.single ? false : oppWinning,
           oppChosen.single,
           false
         );
       } else {
-        var iconR = 22 * unitScale * pulse;
+        var iconR = 22 * unitScale * iconScaleMult * bop.scale;
         ctx.beginPath();
-        ctx.arc(splitX - 24 * unitScale, iconY, iconR, 0, Math.PI * 2);
+        ctx.arc(0, 0, iconR, 0, Math.PI * 2);
         ctx.fillStyle = oppColor;
         ctx.fill();
         ctx.lineWidth = 3 * unitScale;
         ctx.strokeStyle = "#000000";
         ctx.stroke();
         ctx.fillStyle = "#000000";
-        ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
+        ctx.font = "bold " + Math.round(13 * unitScale * Math.min(1.5, iconScaleMult)) + "px monospace";
         ctx.textAlign = "center";
-        ctx.fillText(String(chart.player2 || "DAD").slice(0, 3).toUpperCase(), splitX - 24 * unitScale, iconY + 5 * unitScale);
+        ctx.fillText(String(songEffects.oppIconOverride || chart.player2 || "DAD").slice(0, 3).toUpperCase(), 0, 5 * unitScale);
       }
+      ctx.restore();
 
-      var bfChosen = bfWinning && customHud.bfWinIcon
-        ? { img: customHud.bfWinIcon, single: true }
-        : (bfLosing && customHud.bfLoseIcon
-          ? { img: customHud.bfLoseIcon, single: true }
-          : (customHud.bfIcon ? { img: customHud.bfIcon, single: false } : null));
+      var bfChosen = songEffects.bfIconOverride && customHud.bfAltIcon
+        ? { img: customHud.bfAltIcon, single: true }
+        : (bfWinning && customHud.bfWinIcon
+          ? { img: customHud.bfWinIcon, single: true }
+          : (bfLosing && customHud.bfLoseIcon
+            ? { img: customHud.bfLoseIcon, single: true }
+            : (customHud.bfIcon && !songEffects.bfIconOverride ? { img: customHud.bfIcon, single: false } : null)));
 
+      var bfCx = splitX + iconGap;
+      ctx.save();
+      ctx.translate(bfCx, iconY);
+      ctx.rotate((bop.bfTiltDeg * Math.PI) / 180);
       if (bfChosen) {
         drawHealthIcon(
           ctx,
           bfChosen.img,
-          splitX + 30 * unitScale,
-          iconY,
-          64 * unitScale * pulse,
+          0,
+          0,
+          iconTarget,
           bfChosen.single ? false : bfLosing,
           bfChosen.single ? false : bfWinning,
           bfChosen.single,
           false
         );
       } else {
-        var bfR = 22 * unitScale * pulse;
+        var bfR = 22 * unitScale * iconScaleMult * bop.scale;
         ctx.beginPath();
-        ctx.arc(splitX + 24 * unitScale, iconY, bfR, 0, Math.PI * 2);
+        ctx.arc(0, 0, bfR, 0, Math.PI * 2);
         ctx.fillStyle = bfColor;
         ctx.fill();
         ctx.lineWidth = 3 * unitScale;
         ctx.strokeStyle = "#000000";
         ctx.stroke();
         ctx.fillStyle = "#000000";
-        ctx.font = "bold " + Math.round(13 * unitScale) + "px monospace";
+        ctx.font = "bold " + Math.round(13 * unitScale * Math.min(1.5, iconScaleMult)) + "px monospace";
         ctx.textAlign = "center";
-        ctx.fillText(String(chart.player1 || "BF").slice(0, 3).toUpperCase(), splitX + 24 * unitScale, iconY + 5 * unitScale);
+        ctx.fillText(String(songEffects.bfIconOverride || chart.player1 || "BF").slice(0, 3).toUpperCase(), 0, 5 * unitScale);
       }
+      ctx.restore();
+
+      var rp = customHud.ratingPopup || {};
+      var digitPngs = rp.digitPngs || {};
+      var ratingPngs = rp.ratingPngs || {};
+      var hasAnyDigitPng = Object.keys(digitPngs).some(function (k) { return Boolean(digitPngs[k]); });
 
       if (customHud.showScoreText !== false) {
+        if (rp.enabled !== false && hasAnyDigitPng) {
+          var scoreStr = String(hudStats.score);
+          var scoreDigitStep = 20 * unitScale;
+          var scoreY = effDownscroll ? barY + barH + 22 * unitScale : barY - 22 * unitScale;
+          var scoreStartX = centerX - ((scoreStr.length - 1) * scoreDigitStep) / 2;
+          for (var si = 0; si < scoreStr.length; si++) {
+            var dImg = digitPngs[Number(scoreStr[si])];
+            if (dImg) {
+              drawIndividualSprite(ctx, dImg, scoreStartX + si * scoreDigitStep, scoreY, 24 * unitScale, 0.96);
+            }
+          }
+        }
         var hudLine = "Score: " + hudStats.score + " | Misses: " + hudStats.misses + " | Rating: " + hudStats.ratingLabel + " (" + hudStats.accuracyPct.toFixed(1) + "%) | Combo: " + hudStats.combo;
         if (customHud.customHudTitle) hudLine += " | " + customHud.customHudTitle;
         ctx.fillStyle = "#000000";
@@ -786,11 +910,14 @@
       }
       ctx.restore();
 
-      // Hit Rating & Combo Popup (Custom Spritesheet+XML or Text Fallback)
-      var rp = customHud.ratingPopup;
-      var customRpReady = Boolean(rp && rp.enabled !== false && rp.image && (rp.detectedRatings > 0 || rp.detectedDigits > 0));
-      if (customHud.showRatingPopup !== false && hudStats.combo > 0) {
-        if (customRpReady && hudStats.lastHitAgeMs <= 520) {
+      // Hit Rating & Combo Popup (Individual PNGs incl. Miss OR Sparrow XML OR Text Fallback)
+      var hasCustomRp = rp.enabled !== false && (
+        Boolean(ratingPngs.sick || ratingPngs.good || ratingPngs.bad || ratingPngs.shit || ratingPngs.miss) ||
+        hasAnyDigitPng ||
+        (rp.image && (rp.detectedRatings > 0 || rp.detectedDigits > 0))
+      );
+      if (customHud.showRatingPopup !== false && (hudStats.combo > 0 || hudStats.ratingLabel === "Miss") && hudStats.lastHitAgeMs <= 520) {
+        if (hasCustomRp) {
           var age = hudStats.lastHitAgeMs;
           var pr = Math.max(0, Math.min(1, age / 520));
           var rpAlpha = Math.max(0, Math.min(1, 1 - Math.max(0, pr - 0.55) / 0.45));
@@ -798,18 +925,39 @@
           var hopY = (-165 * secT + 310 * secT * secT) * unitScale;
           var rpCx = width * 0.56;
           var rpCy = height * 0.44 + hopY;
-          var ratingSub = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(rp, hudStats.ratingLabel, age) : null;
-          if (ratingSub) {
-            drawSparrowSprite(ctx, rp.image, ratingSub, rpCx, rpCy, 156 * unitScale, 0, 1, 1, rpAlpha, false);
+
+          var rl = String(hudStats.ratingLabel || "").toLowerCase();
+          var indRatingImg = rl.indexOf("miss") >= 0
+            ? ratingPngs.miss
+            : (rl.indexOf("good") >= 0
+              ? ratingPngs.good
+              : (rl.indexOf("bad") >= 0
+                ? ratingPngs.bad
+                : (rl.indexOf("shit") >= 0 ? ratingPngs.shit : ratingPngs.sick)));
+
+          if (indRatingImg) {
+            drawIndividualSprite(ctx, indRatingImg, rpCx, rpCy, 118 * unitScale, rpAlpha);
+          } else if (rp.image) {
+            var ratingSub = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(rp, hudStats.ratingLabel, age) : null;
+            if (ratingSub) {
+              drawSparrowSprite(ctx, rp.image, ratingSub, rpCx, rpCy, 156 * unitScale, 0, 1, 1, rpAlpha, false);
+            }
           }
-          if (rp.detectedDigits > 0) {
+
+          if (hudStats.combo > 0 && (hasAnyDigitPng || (rp.image && rp.detectedDigits > 0))) {
             var dStr = String(hudStats.combo).padStart(3, "0");
             var stepDigit = 34 * unitScale;
             var startDx = rpCx - ((dStr.length - 1) * stepDigit) / 2;
             for (var di = 0; di < dStr.length; di++) {
-              var digitSub = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(rp, Number(dStr[di]), age) : null;
-              if (digitSub) {
-                drawSparrowSprite(ctx, rp.image, digitSub, startDx + di * stepDigit, rpCy + 54 * unitScale, 48 * unitScale, 0, 1, 1, rpAlpha, false);
+              var digitNum = Number(dStr[di]);
+              var indDigitImg = digitPngs[digitNum];
+              if (indDigitImg) {
+                drawIndividualSprite(ctx, indDigitImg, startDx + di * stepDigit, rpCy + 54 * unitScale, 46 * unitScale, rpAlpha);
+              } else if (rp.image) {
+                var digitSub = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(rp, digitNum, age) : null;
+                if (digitSub) {
+                  drawSparrowSprite(ctx, rp.image, digitSub, startDx + di * stepDigit, rpCy + 54 * unitScale, 48 * unitScale, 0, 1, 1, rpAlpha, false);
+                }
               }
             }
           }
@@ -822,9 +970,10 @@
           ctx.textAlign = "center";
           ctx.font = "bold " + Math.round(28 * unitScale) + "px monospace";
           ctx.fillStyle = "#000000";
-          ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56 + 2, popY + 2);
+          var popText = hudStats.ratingLabel === "Miss" ? "MISS" : hudStats.ratingLabel + " x" + hudStats.combo;
+          ctx.fillText(popText, width * 0.56 + 2, popY + 2);
           ctx.fillStyle = popColor;
-          ctx.fillText(hudStats.ratingLabel + " x" + hudStats.combo, width * 0.56, popY);
+          ctx.fillText(popText, width * 0.56, popY);
           ctx.restore();
         }
       }
@@ -842,7 +991,7 @@
       ctx.fillStyle = "#FFE600";
       ctx.font = "bold " + Math.round(20 * unitScale) + "px monospace";
       ctx.textAlign = "center";
-      ctx.fillText(songEffects.bannerText, width / 2, downscroll ? height - 42 * unitScale : 48 * unitScale);
+      ctx.fillText(songEffects.bannerText, width / 2, effDownscroll ? height - 42 * unitScale : 48 * unitScale);
       ctx.restore();
     }
 
@@ -880,26 +1029,46 @@
     if (!canvas) return;
     var ctx = canvas.getContext("2d", { alpha: true });
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (!ratingPopup || !ratingPopup.image) return;
-    var samples = [];
-    ["sick", "good", "bad", "shit"].forEach(function (lbl) {
-      var s = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(ratingPopup, lbl, 0) : null;
-      if (s && samples.indexOf(s) < 0) samples.push(s);
+    if (!ratingPopup) return;
+    var items = [];
+    var rPngs = ratingPopup.ratingPngs || {};
+    var dPngs = ratingPopup.digitPngs || {};
+    ["sick", "good", "bad", "shit", "miss"].forEach(function (lbl) {
+      if (rPngs[lbl]) {
+        items.push({ type: "img", img: rPngs[lbl] });
+      } else if (ratingPopup.image && FC.ratingFrameForLabel) {
+        var sub = FC.ratingFrameForLabel(ratingPopup, lbl, 0);
+        if (sub) items.push({ type: "sub", sub: sub });
+      }
     });
-    [0, 1, 2].forEach(function (d) {
-      var s = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(ratingPopup, d, 0) : null;
-      if (s) samples.push(s);
-    });
-    if (!samples.length) return;
-    var stepX = canvas.width / samples.length;
-    samples.forEach(function (sub, i) {
-      drawSparrowSprite(ctx, ratingPopup.image, sub, stepX * i + stepX / 2, canvas.height / 2, Math.min(stepX * 0.85, canvas.height * 0.78), 0, 1, 1, 1, false);
+    for (var d = 0; d <= 9; d++) {
+      if (dPngs[d]) {
+        items.push({ type: "img", img: dPngs[d] });
+      } else if (d <= 2 && ratingPopup.image && FC.ratingFrameForDigit) {
+        var dSub = FC.ratingFrameForDigit(ratingPopup, d, 0);
+        if (dSub) items.push({ type: "sub", sub: dSub });
+      }
+    }
+    if (!items.length) return;
+    var stepX = canvas.width / items.length;
+    items.forEach(function (it, i) {
+      var cx = stepX * i + stepX / 2;
+      var cy = canvas.height / 2;
+      var target = Math.min(stepX * 0.85, canvas.height * 0.72);
+      if (it.type === "img") {
+        drawIndividualSprite(ctx, it.img, cx, cy, target, 1);
+      } else if (ratingPopup.image) {
+        drawSparrowSprite(ctx, ratingPopup.image, it.sub, cx, cy, target, 0, 1, 1, 1, false);
+      }
     });
   }
 
   FC.createScrollTimeline = createScrollTimeline;
   FC.evaluateHudStats = evaluateHudStats;
   FC.evaluateSongEvents = evaluateSongEvents;
+  FC.laneGeometryBlended = laneGeometryBlended;
+  FC.computeIconBop = computeIconBop;
+  FC.resolveCharacterColorHex = resolveCharacterColorHex;
   FC.renderStageFrame = renderStageFrame;
   FC.renderNoteskinPreview = renderNoteskinPreview;
   FC.renderSplashPreview = renderSplashPreview;

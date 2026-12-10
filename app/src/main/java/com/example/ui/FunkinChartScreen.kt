@@ -86,6 +86,7 @@ import com.example.ui.theme.FnfYellow
 import com.example.viewmodel.ChartEditorViewModel
 import com.example.viewmodel.EditorUiState
 import com.example.viewmodel.HealthIconSlot
+import com.example.viewmodel.RatingPopupSlot
 import java.util.Locale
 import kotlin.math.floor
 
@@ -98,6 +99,8 @@ fun FunkinChartScreen(
   val snackbarHostState = remember { SnackbarHostState() }
   var pendingZipAfterWebm by remember { mutableStateOf(false) }
   var pendingIconSlot by remember { mutableStateOf(HealthIconSlot.OPP_MAIN) }
+  var pendingRatingSlot by remember { mutableStateOf(RatingPopupSlot.SICK) }
+  var pendingDigitSlot by remember { mutableStateOf(0) }
 
   LaunchedEffect(state.statusMessage) {
     val msg = state.statusMessage
@@ -155,6 +158,16 @@ fun FunkinChartScreen(
   val ratingXmlLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
     onResult = { uri: Uri? -> uri?.let { viewModel.loadRatingPopupXml(it) } },
+  )
+
+  val ratingSlotLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadRatingPopupSlot(it, pendingRatingSlot) } },
+  )
+
+  val scoreDigitLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadScoreDigitPng(it, pendingDigitSlot) } },
   )
 
   val zipCreateLauncher = rememberLauncherForActivityResult(
@@ -318,6 +331,14 @@ fun FunkinChartScreen(
                 pendingIconSlot = slot
                 iconSlotLauncher.launch(arrayOf("image/png", "image/*"))
               },
+              onPickRatingSlot = { slot ->
+                pendingRatingSlot = slot
+                ratingSlotLauncher.launch(arrayOf("image/png", "image/*"))
+              },
+              onPickScoreDigit = { digit ->
+                pendingDigitSlot = digit
+                scoreDigitLauncher.launch(arrayOf("image/png", "image/*"))
+              },
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onDownloadVideo = ::launchTransparentDownload,
@@ -391,6 +412,14 @@ fun FunkinChartScreen(
               onPickIconSlot = { slot ->
                 pendingIconSlot = slot
                 iconSlotLauncher.launch(arrayOf("image/png", "image/*"))
+              },
+              onPickRatingSlot = { slot ->
+                pendingRatingSlot = slot
+                ratingSlotLauncher.launch(arrayOf("image/png", "image/*"))
+              },
+              onPickScoreDigit = { digit ->
+                pendingDigitSlot = digit
+                scoreDigitLauncher.launch(arrayOf("image/png", "image/*"))
               },
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
@@ -637,6 +666,8 @@ private fun WorkspacePane(
   onPickSplashPng: () -> Unit,
   onPickSplashXml: () -> Unit,
   onPickIconSlot: (HealthIconSlot) -> Unit,
+  onPickRatingSlot: (RatingPopupSlot) -> Unit,
+  onPickScoreDigit: (Int) -> Unit,
   onPickRatingPng: () -> Unit,
   onPickRatingXml: () -> Unit,
   onDownloadVideo: () -> Unit,
@@ -740,6 +771,10 @@ private fun WorkspacePane(
         onClearSplash = viewModel::clearCustomSplash,
         onPickIconSlot = onPickIconSlot,
         onClearIconSlot = viewModel::clearHealthIconSlot,
+        onPickRatingSlot = onPickRatingSlot,
+        onClearRatingSlot = viewModel::clearRatingPopupSlot,
+        onPickScoreDigit = onPickScoreDigit,
+        onClearScoreDigit = viewModel::clearScoreDigitPng,
         onPickRatingPng = onPickRatingPng,
         onPickRatingXml = onPickRatingXml,
         onToggleRatingPopupEnabled = viewModel::toggleRatingPopupEnabled,

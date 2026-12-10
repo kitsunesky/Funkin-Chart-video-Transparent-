@@ -60,6 +60,77 @@ object ModchartEngine {
 
   private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
+  data class ModchartLayoutState(
+    val downscroll: Boolean,
+    val downscrollBlend: Float,
+    val middlescroll: Boolean,
+    val middlescrollBlend: Float,
+  )
+
+  fun evaluateLayoutState(
+    currentStep: Double,
+    baseDownscroll: Boolean,
+    baseMiddlescroll: Boolean,
+    events: List<ModchartEvent>,
+  ): ModchartLayoutState {
+    val stepFloat = currentStep.toFloat()
+    var downBlend = if (baseDownscroll) 1f else 0f
+    var midBlend = if (baseMiddlescroll) 1f else 0f
+
+    val sorted = events.sortedWith(compareBy<ModchartEvent> { it.startStep }.thenBy { it.endStep })
+    for (ev in sorted) {
+      if (stepFloat < ev.startStep) continue
+      val span = (ev.endStep - ev.startStep).coerceAtLeast(0.01f)
+      val factor: Float = when (ev.behavior) {
+        ModchartBehavior.STEP_INSTANT -> 1f
+        ModchartBehavior.KEYFRAME_EASE, ModchartBehavior.TWEEN_HOLD -> {
+          if (stepFloat >= ev.endStep) 1f
+          else applyEasing(ev.easing, ((stepFloat - ev.startStep) / span).coerceIn(0f, 1f))
+        }
+        ModchartBehavior.ACTIVE_WINDOW -> {
+          if (stepFloat > ev.endStep) 0f
+          else {
+            val localT = ((stepFloat - ev.startStep) / span).coerceIn(0f, 1f)
+            when {
+              localT < 0.15f -> applyEasing(ev.easing, localT / 0.15f)
+              localT > 0.85f -> applyEasing(ev.easing, (1f - localT) / 0.15f)
+              else -> 1f
+            }
+          }
+        }
+        ModchartBehavior.PING_PONG -> {
+          if (stepFloat > ev.endStep) 0f
+          else {
+            val half = span / 2f
+            val dist = stepFloat - ev.startStep
+            if (dist <= half) applyEasing(ev.easing, dist / half)
+            else applyEasing(ev.easing, 1f - ((dist - half) / half))
+          }
+        }
+      }
+
+      when (ev.scrollMode) {
+        com.example.model.ScrollOverrideMode.DOWNSCROLL -> downBlend = lerp(downBlend, 1f, factor)
+        com.example.model.ScrollOverrideMode.UPSCROLL -> downBlend = lerp(downBlend, 0f, factor)
+        com.example.model.ScrollOverrideMode.INHERIT -> Unit
+      }
+      when (ev.middlescrollMode) {
+        com.example.model.MiddlescrollOverrideMode.MIDDLESCROLL -> midBlend = lerp(midBlend, 1f, factor)
+        com.example.model.MiddlescrollOverrideMode.SIDESCROLL -> midBlend = lerp(midBlend, 0f, factor)
+        com.example.model.MiddlescrollOverrideMode.INHERIT -> Unit
+      }
+    }
+
+    val clampedDown = downBlend.coerceIn(0f, 1f)
+    val clampedMid = midBlend.coerceIn(0f, 1f)
+    return ModchartLayoutState(
+      downscroll = clampedDown >= 0.5f,
+      downscrollBlend = clampedDown,
+      middlescroll = clampedMid >= 0.5f,
+      middlescrollBlend = clampedMid,
+    )
+  }
+
   fun evaluateLaneTransform(
     lane: Int,
     timeMs: Double,
@@ -91,15 +162,17 @@ object ModchartEngine {
 
     for (kf in keyframeEvents) {
       if (stepFloat < kf.startStep) break
+      val mirrorSign = if (kf.mutualMirror && lane >= 4) -1f else 1f
 
       val wavePhase = secTime * kf.waveSpeed * 2f * PI.toFloat() + lanePhase
-      val waveX = sin(wavePhase) * kf.waveAmpX
+      val waveX = sin(wavePhase) * kf.waveAmpX * mirrorSign
       val waveY = cos(wavePhase) * kf.waveAmpY
-      val drunkX = sin(secTime * 2.4f + lane * 0.65f) * kf.drunkAmp
+      val drunkX = sin(secTime * 2.4f + lane * 0.65f) * kf.drunkAmp * mirrorSign
       val drunkY = cos(secTime * 3.1f + lane * 0.9f) * (kf.drunkAmp * 0.6f)
 
-      val targetX = kf.offsetX + waveX + drunkX
+      val targetX = kf.offsetX * mirrorSign + waveX + drunkX
       val targetY = kf.offsetY + waveY + drunkY
+      val targetAngle = kf.angleDeg * mirrorSign
       val targetNoteAlpha = if (kf.notesVisible) kf.noteAlpha else 0f
       val targetStrumAlpha = if (kf.strumsVisible) kf.alpha else 0f
 
@@ -107,7 +180,7 @@ object ModchartEngine {
       if (kf.behavior == ModchartBehavior.STEP_INSTANT || stepFloat >= kf.endStep) {
         kfX = targetX
         kfY = targetY
-        kfAngle = kf.angleDeg
+        kfAngle = targetAngle
         kfScaleX = kf.scaleX
         kfScaleY = kf.scaleY
         kfAlpha = targetStrumAlpha
@@ -119,7 +192,7 @@ object ModchartEngine {
         val e = applyEasing(kf.easing, rawT)
         kfX = lerp(kfX, targetX, e)
         kfY = lerp(kfY, targetY, e)
-        kfAngle = lerp(kfAngle, kf.angleDeg, e)
+        kfAngle = lerp(kfAngle, targetAngle, e)
         kfScaleX = lerp(kfScaleX, kf.scaleX, e)
         kfScaleY = lerp(kfScaleY, kf.scaleY, e)
         kfAlpha = lerp(kfAlpha, targetStrumAlpha, e)
@@ -189,15 +262,16 @@ object ModchartEngine {
 
       if (weight == 0f) continue
 
+      val mirrorSign = if (event.mutualMirror && lane >= 4) -1f else 1f
       val wavePhase = secTime * event.waveSpeed * 2f * PI.toFloat() + lanePhase
-      val waveX = sin(wavePhase) * event.waveAmpX
+      val waveX = sin(wavePhase) * event.waveAmpX * mirrorSign
       val waveY = cos(wavePhase) * event.waveAmpY
-      val drunkX = sin(secTime * 2.4f + lane * 0.65f) * event.drunkAmp
+      val drunkX = sin(secTime * 2.4f + lane * 0.65f) * event.drunkAmp * mirrorSign
       val drunkY = cos(secTime * 3.1f + lane * 0.9f) * (event.drunkAmp * 0.6f)
 
-      totalX += (event.offsetX + waveX + drunkX) * weight
+      totalX += (event.offsetX * mirrorSign + waveX + drunkX) * weight
       totalY += (event.offsetY + waveY + drunkY) * weight
-      totalAngle += event.angleDeg * weight
+      totalAngle += event.angleDeg * mirrorSign * weight
       totalScaleX *= (1f + (event.scaleX - 1f) * weight)
       totalScaleY *= (1f + (event.scaleY - 1f) * weight)
       totalAlpha *= (1f + (event.alpha - 1f) * weight)
@@ -210,8 +284,8 @@ object ModchartEngine {
       offsetX = totalX,
       offsetY = totalY,
       angleDeg = totalAngle,
-      scaleX = totalScaleX.coerceIn(0.1f, 3.5f),
-      scaleY = totalScaleY.coerceIn(0.1f, 3.5f),
+      scaleX = totalScaleX.coerceIn(0.05f, 8.0f),
+      scaleY = totalScaleY.coerceIn(0.05f, 8.0f),
       alpha = (if (strumsVis) totalAlpha else 0f).coerceIn(0f, 1f),
       noteAlpha = (if (notesVis) totalNoteAlpha else 0f).coerceIn(0f, 1f),
       notesVisible = notesVis,
@@ -472,6 +546,72 @@ object ModchartEngine {
           notesVisible = true,
           strumsVisible = true,
         )
+      "To Downscroll" ->
+        ModchartEvent(
+          name = "To Downscroll",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 1f,
+          easing = ModchartEasing.LINEAR,
+          behavior = ModchartBehavior.STEP_INSTANT,
+          scrollMode = com.example.model.ScrollOverrideMode.DOWNSCROLL,
+        )
+      "To Upscroll" ->
+        ModchartEvent(
+          name = "To Upscroll",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 1f,
+          easing = ModchartEasing.LINEAR,
+          behavior = ModchartBehavior.STEP_INSTANT,
+          scrollMode = com.example.model.ScrollOverrideMode.UPSCROLL,
+        )
+      "To Middlescroll" ->
+        ModchartEvent(
+          name = "To Middlescroll",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          middlescrollMode = com.example.model.MiddlescrollOverrideMode.MIDDLESCROLL,
+        )
+      "To Sidescroll" ->
+        ModchartEvent(
+          name = "To Sidescroll",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          middlescrollMode = com.example.model.MiddlescrollOverrideMode.SIDESCROLL,
+        )
+      "Mutual Mirror Squeeze" ->
+        ModchartEvent(
+          name = "Mutual Mirror Squeeze",
+          target = ModchartTarget.ALL,
+          targetLanes = (0..7).toSet(),
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.BACK_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          mutualMirror = true,
+          offsetX = 140f,
+          offsetY = -20f,
+        )
+      "Mutual Orbit Swap" ->
+        ModchartEvent(
+          name = "Mutual Orbit Swap",
+          target = ModchartTarget.ALL,
+          targetLanes = (0..7).toSet(),
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          mutualMirror = true,
+          offsetX = 576f,
+          angleDeg = 180f,
+        )
       else ->
         ModchartEvent(
           name = "Bounce Shift",
@@ -488,6 +628,12 @@ object ModchartEngine {
   val presetNames = listOf(
     "Keyframe Slide",
     "Reset All",
+    "Mutual Mirror Squeeze",
+    "Mutual Orbit Swap",
+    "To Downscroll",
+    "To Upscroll",
+    "To Middlescroll",
+    "To Sidescroll",
     "Opp to BF Side",
     "BF to Opp Side",
     "Spiral Vortex",

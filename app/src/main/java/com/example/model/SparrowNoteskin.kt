@@ -121,6 +121,13 @@ data class CustomSplash(
   }
 }
 
+enum class IconBopStyle(val label: String) {
+  CLASSIC("Classic Pulse"),
+  PSYCH_TILT("Psych Tilt"),
+  SNAP("Sharp Snap"),
+  SINE("Smooth Wave"),
+}
+
 data class CustomRatingPopup(
   val sheetName: String? = null,
   val xmlName: String? = null,
@@ -131,29 +138,82 @@ data class CustomRatingPopup(
   val good: List<SparrowSubTexture> = emptyList(),
   val bad: List<SparrowSubTexture> = emptyList(),
   val shit: List<SparrowSubTexture> = emptyList(),
+  val miss: List<SparrowSubTexture> = emptyList(),
   val digits: Map<Int, List<SparrowSubTexture>> = emptyMap(),
   val totalFrames: Int = 0,
   val enabled: Boolean = true,
+  // Individual PNG slots per rating popup (including miss)
+  val sickPngName: String? = null,
+  val sickPngBitmap: Bitmap? = null,
+  val sickPngImageBitmap: ImageBitmap? = null,
+  val goodPngName: String? = null,
+  val goodPngBitmap: Bitmap? = null,
+  val goodPngImageBitmap: ImageBitmap? = null,
+  val badPngName: String? = null,
+  val badPngBitmap: Bitmap? = null,
+  val badPngImageBitmap: ImageBitmap? = null,
+  val shitPngName: String? = null,
+  val shitPngBitmap: Bitmap? = null,
+  val shitPngImageBitmap: ImageBitmap? = null,
+  val missPngName: String? = null,
+  val missPngBitmap: Bitmap? = null,
+  val missPngImageBitmap: ImageBitmap? = null,
+  // Individual PNG slots per score/combo digit (0..9)
+  val digitPngNames: Map<Int, String> = emptyMap(),
+  val digitPngBitmaps: Map<Int, Bitmap> = emptyMap(),
+  val digitPngImageBitmaps: Map<Int, ImageBitmap> = emptyMap(),
 ) {
   val detectedRatingsCount: Int
-    get() = listOf(sick, good, bad, shit).count { it.isNotEmpty() }
+    get() = listOf(sick, good, bad, shit, miss).count { it.isNotEmpty() }
 
   val detectedDigitsCount: Int
     get() = (0..9).count { digits[it]?.isNotEmpty() == true }
 
-  val isReady: Boolean
+  val detectedIndividualRatingsCount: Int
+    get() = listOf(sickPngBitmap, goodPngBitmap, badPngBitmap, shitPngBitmap, missPngBitmap).count { it != null }
+
+  val detectedIndividualDigitsCount: Int
+    get() = (0..9).count { digitPngBitmaps[it] != null }
+
+  val isSheetReady: Boolean
     get() = enabled && bitmap != null && imageBitmap != null && (detectedRatingsCount > 0 || detectedDigitsCount > 0)
+
+  val isReady: Boolean
+    get() = enabled && (isSheetReady || detectedIndividualRatingsCount > 0 || detectedIndividualDigitsCount > 0)
+
+  fun individualRatingBitmap(label: String): Bitmap? {
+    val key = label.lowercase()
+    return when {
+      key.contains("miss") -> missPngBitmap ?: shitPngBitmap
+      key.contains("sick") || key.contains("ready") -> sickPngBitmap
+      key.contains("good") -> goodPngBitmap
+      key.contains("bad") -> badPngBitmap
+      else -> shitPngBitmap
+    }
+  }
+
+  fun individualRatingImageBitmap(label: String): ImageBitmap? {
+    val key = label.lowercase()
+    return when {
+      key.contains("miss") -> missPngImageBitmap ?: shitPngImageBitmap
+      key.contains("sick") || key.contains("ready") -> sickPngImageBitmap
+      key.contains("good") -> goodPngImageBitmap
+      key.contains("bad") -> badPngImageBitmap
+      else -> shitPngImageBitmap
+    }
+  }
 
   fun frameForRating(label: String, ageMs: Double): SparrowSubTexture? {
     val key = label.lowercase()
     val preferred = when {
+      key.contains("miss") -> miss.ifEmpty { shit }
       key.contains("sick") || key.contains("ready") -> sick
       key.contains("good") -> good
       key.contains("bad") -> bad
       else -> shit
     }
     val frames = preferred.ifEmpty {
-      listOf(sick, good, bad, shit).firstOrNull { it.isNotEmpty() }.orEmpty()
+      listOf(sick, good, bad, shit, miss).firstOrNull { it.isNotEmpty() }.orEmpty()
     }
     if (frames.isEmpty()) return null
     val idx = floor((ageMs.coerceAtLeast(0.0) / 1000.0) * 24.0).toInt().mod(frames.size)
@@ -178,6 +238,9 @@ data class CustomHudConfig(
   val oppLosingIconName: String? = null,
   val oppLosingIconBitmap: Bitmap? = null,
   val oppLosingIconImageBitmap: ImageBitmap? = null,
+  val oppAltIconName: String? = null,
+  val oppAltIconBitmap: Bitmap? = null,
+  val oppAltIconImageBitmap: ImageBitmap? = null,
   val bfIconName: String? = null,
   val bfIconBitmap: Bitmap? = null,
   val bfIconImageBitmap: ImageBitmap? = null,
@@ -187,8 +250,18 @@ data class CustomHudConfig(
   val bfLosingIconName: String? = null,
   val bfLosingIconBitmap: Bitmap? = null,
   val bfLosingIconImageBitmap: ImageBitmap? = null,
+  val bfAltIconName: String? = null,
+  val bfAltIconBitmap: Bitmap? = null,
+  val bfAltIconImageBitmap: ImageBitmap? = null,
   val oppBarColorArgb: Int = 0xFFAF66CE.toInt(),
   val bfBarColorArgb: Int = 0xFF31B0D1.toInt(),
+  val healthBarLengthScale: Float = 1.0f,
+  val healthBarHeightScale: Float = 1.0f,
+  val iconSizeScale: Float = 1.0f,
+  val iconBopStrength: Float = 0.16f,
+  val iconBopBeats: Int = 1,
+  val iconBopTiltDeg: Float = 10f,
+  val iconBopStyle: IconBopStyle = IconBopStyle.PSYCH_TILT,
   val showScoreText: Boolean = true,
   val showTimeBar: Boolean = true,
   val showRatingPopup: Boolean = true,
@@ -218,7 +291,8 @@ object SparrowXmlParser {
     val sick = findAnim(grouped, normalizedGrouped, listOf("sick", "rating sick", "judgement sick", "marvelous"))
     val good = findAnim(grouped, normalizedGrouped, listOf("good", "rating good", "judgement good"))
     val bad = findAnim(grouped, normalizedGrouped, listOf("bad", "rating bad", "judgement bad"))
-    val shit = findAnim(grouped, normalizedGrouped, listOf("shit", "rating shit", "judgement shit", "miss", "awful"))
+    val shit = findAnim(grouped, normalizedGrouped, listOf("shit", "rating shit", "judgement shit", "awful"))
+    val miss = findAnim(grouped, normalizedGrouped, listOf("miss", "rating miss", "judgement miss"))
 
     val digitsMap = LinkedHashMap<Int, List<SparrowSubTexture>>()
     for (d in 0..9) {
@@ -251,6 +325,7 @@ object SparrowXmlParser {
       good = good,
       bad = bad,
       shit = shit,
+      miss = miss,
       digits = digitsMap,
       totalFrames = subTextures.size,
       enabled = true,

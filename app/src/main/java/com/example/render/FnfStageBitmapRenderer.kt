@@ -158,11 +158,13 @@ class FnfStageBitmapRenderer(
     val noteRadius = 46f * unitScale
     val spriteTargetPx = 108f * unitScale
     val laneSpacing = 112f * unitScale
-    val strumY = if (downscroll) height - 135f * unitScale else 120f * unitScale
-    val scrollSign = if (downscroll) -1f else 1f
+    val currentStep = chart.timeToStep(timeMs)
+    val layoutState = ModchartEngine.evaluateLayoutState(currentStep, downscroll, middlescroll, events)
+    val effDownscroll = layoutState.downscroll
+    val strumY = (120f * unitScale) + ((height - 135f * unitScale) - (120f * unitScale)) * layoutState.downscrollBlend
+    val scrollSign = if (effDownscroll) -1f else 1f
     val minPxPerMs = 0.45f * scrollTimeline.speedAt(timeMs).toFloat().coerceAtLeast(0.35f) * unitScale
 
-    val currentStep = chart.timeToStep(timeMs)
     val skinBitmap = if (noteskin?.isReady == true) noteskin.bitmap else null
     val splashBitmap = if (customSplash?.isReady == true) customSplash.bitmap else null
     val songEffects = StageEvaluator.evaluateSongEvents(chart, timeMs)
@@ -177,11 +179,11 @@ class FnfStageBitmapRenderer(
       if (lane < 4 && !showOpponent) continue
       if (lane >= 4 && !showPlayer) continue
 
-      val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+      val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
         lane = lane,
         width = width.toFloat(),
         laneSpacing = laneSpacing,
-        middlescroll = middlescroll,
+        middlescrollBlend = layoutState.middlescrollBlend,
         showOpponent = showOpponent,
         showPlayer = showPlayer,
       )
@@ -262,11 +264,11 @@ class FnfStageBitmapRenderer(
       if (noteEndMs < timeMs - 260.0 || note.strumTimeMs > timeMs + maxLookAheadMs) continue
       if (!songEffects.notesVisible[note.lane]) continue
 
-      val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+      val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
         lane = note.lane,
         width = width.toFloat(),
         laneSpacing = laneSpacing,
-        middlescroll = middlescroll,
+        middlescrollBlend = layoutState.middlescrollBlend,
         showOpponent = showOpponent,
         showPlayer = showPlayer,
       )
@@ -304,8 +306,8 @@ class FnfStageBitmapRenderer(
           val halfW = holdW / 2f
           val rawEndH = if (endSub != null) (endSub.height.toFloat() / endSub.width.coerceAtLeast(1)) * holdW else 0f
           val endCapH = minOf(rawEndH, totalSpan)
-          val bodyTop = if (downscroll) topY + endCapH else topY
-          val bodyBottom = if (downscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
+          val bodyTop = if (effDownscroll) topY + endCapH else topY
+          val bodyBottom = if (effDownscroll) bottomY else (bottomY - endCapH).coerceAtLeast(bodyTop)
 
           spritePaint.alpha = (alphaInt * 0.88f).toInt()
           spritePaint.colorFilter = if (isHurt) hurtFilter else null
@@ -319,7 +321,7 @@ class FnfStageBitmapRenderer(
           if (endSub != null && endCapH > 1f) {
             srcRect.set(endSub.x, endSub.y, endSub.x + endSub.width, endSub.y + endSub.height)
             canvas.save()
-            if (downscroll) {
+            if (effDownscroll) {
               dstRect.set(noteX - halfW, topY, noteX + halfW, topY + endCapH)
               canvas.scale(1f, -1f, noteX, topY + endCapH / 2f)
             } else {
@@ -402,11 +404,11 @@ class FnfStageBitmapRenderer(
         val splash = StageEvaluator.evaluateLaneSplash(lane, allNotes, timeMs)
         if (!splash.active) continue
 
-        val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometry(
+        val (laneX, laneScaleMult, laneAlphaMult) = StageEvaluator.laneGeometryBlended(
           lane = lane,
           width = width.toFloat(),
           laneSpacing = laneSpacing,
-          middlescroll = middlescroll,
+          middlescrollBlend = layoutState.middlescrollBlend,
           showOpponent = showOpponent,
           showPlayer = showPlayer,
         )
@@ -469,7 +471,7 @@ class FnfStageBitmapRenderer(
 
     // 4. Optional Custom 2021 FNF Health Bar, Icons, Time Bar, Score & Rating HUD
     if (showHealthBar) {
-      drawCustomHudOverlay(chart, allNotes, timeMs, downscroll, unitScale, customHud)
+      drawCustomHudOverlay(chart, allNotes, timeMs, effDownscroll, unitScale, customHud, songEffects)
     }
 
     // 5. Event Flash & Event Banner
@@ -482,7 +484,7 @@ class FnfStageBitmapRenderer(
     if (banner != null) {
       textPaint.textSize = 20f * unitScale
       textPaint.color = 0xFFF9D423.toInt()
-      val bannerY = if (downscroll) height - 30f * unitScale else 36f * unitScale
+      val bannerY = if (effDownscroll) height - 30f * unitScale else 36f * unitScale
       canvas.drawText(banner, width / 2f, bannerY, textPaint)
     }
 
@@ -501,10 +503,13 @@ class FnfStageBitmapRenderer(
     downscroll: Boolean,
     unitScale: Float,
     hud: CustomHudConfig,
+    songEffects: StageEventEffects,
   ) {
     val stats = StageEvaluator.evaluateHudStats(allNotes, timeMs)
-    val barW = 560f * unitScale
-    val barH = 18f * unitScale
+    val oppBarCol = StageEvaluator.resolveCharacterColorArgb(songEffects.oppIconOverride, hud.oppBarColorArgb)
+    val bfBarCol = StageEvaluator.resolveCharacterColorArgb(songEffects.bfIconOverride, hud.bfBarColorArgb)
+    val barW = (560f * unitScale * hud.healthBarLengthScale.coerceIn(0.35f, 1.85f)).coerceIn(100f, width * 0.94f)
+    val barH = 18f * unitScale * hud.healthBarHeightScale.coerceIn(0.5f, 2.2f)
     val centerX = width / 2f
     val barY = if (downscroll) 48f * unitScale else height - 62f * unitScale
     val left = centerX - barW / 2f
@@ -526,7 +531,7 @@ class FnfStageBitmapRenderer(
       tailRect.set(tbLeft - 3f * unitScale, tbY - 3f * unitScale, tbLeft + tbW + 3f * unitScale, tbY + tbH + 3f * unitScale)
       canvas.drawRoundRect(tailRect, 8f * unitScale, 8f * unitScale, fillPaint)
 
-      fillPaint.color = hud.bfBarColorArgb
+      fillPaint.color = bfBarCol
       fillPaint.alpha = 255
       tailRect.set(tbLeft, tbY, tbLeft + tbW * frac, tbY + tbH)
       canvas.drawRoundRect(tailRect, 6f * unitScale, 6f * unitScale, fillPaint)
@@ -548,33 +553,36 @@ class FnfStageBitmapRenderer(
     canvas.drawRoundRect(tailRect, 6f * unitScale, 6f * unitScale, fillPaint)
 
     // Opp & BF fills
-    fillPaint.color = hud.oppBarColorArgb
+    fillPaint.color = oppBarCol
     fillPaint.alpha = 255
     canvas.drawRect(left, barY, splitX, barY + barH, fillPaint)
 
-    fillPaint.color = hud.bfBarColorArgb
+    fillPaint.color = bfBarCol
     canvas.drawRect(splitX, barY, right, barY + barH, fillPaint)
 
-    // Beat bump for icons
-    val beatMs = FnfChart.beatCrochetMs(chart.effectiveBpmAt(timeMs))
-    val beatFrac = ((timeMs % beatMs) / beatMs).toFloat()
-    val iconPulse = 1f + 0.16f * (1f - beatFrac).coerceIn(0f, 1f)
+    // Beat bump & tilt for icons
+    val bop = StageEvaluator.computeIconBop(timeMs, chart.effectiveBpmAt(timeMs), hud)
     val iconCenterY = barY + barH / 2f
-    val iconSize = 68f * unitScale * iconPulse
+    val iconScaleMult = hud.iconSizeScale.coerceIn(0.45f, 2.4f)
+    val iconSize = 68f * unitScale * iconScaleMult * bop.scale
+    val iconGap = 30f * unitScale * iconScaleMult.coerceAtLeast(0.8f)
 
     val oppLosing = stats.hp >= 1.6f
     val oppWinning = stats.hp <= 0.4f
     val bfLosing = stats.hp <= 0.4f
     val bfWinning = stats.hp >= 1.6f
 
-    // Opponent icon (left of split; supports separate win/lose bitmaps or 2/3-frame strip)
-    val p2X = splitX - 30f * unitScale
+    // Opponent icon (supports Change Icon override, separate win/lose, or 2/3-frame strip)
+    val p2X = splitX - iconGap
     val oppCustom = when {
+      songEffects.oppIconOverride != null && hud.oppAltIconBitmap != null -> hud.oppAltIconBitmap to true
       oppWinning && hud.oppWinningIconBitmap != null -> hud.oppWinningIconBitmap to true
       oppLosing && hud.oppLosingIconBitmap != null -> hud.oppLosingIconBitmap to true
       else -> hud.oppIconBitmap to false
     }
-    if (oppCustom.first != null) {
+    canvas.save()
+    canvas.rotate(bop.oppTiltDeg, p2X, iconCenterY)
+    if (oppCustom.first != null && (songEffects.oppIconOverride == null || hud.oppAltIconBitmap != null)) {
       drawHealthIconBitmap(
         bmp = oppCustom.first!!,
         cx = p2X,
@@ -585,26 +593,31 @@ class FnfStageBitmapRenderer(
         forceSingleFrame = oppCustom.second,
       )
     } else {
-      val iconR = 22f * unitScale * iconPulse
-      fillPaint.color = hud.oppBarColorArgb
+      val iconR = 22f * unitScale * iconScaleMult * bop.scale
+      fillPaint.color = oppBarCol
       canvas.drawCircle(p2X, iconCenterY, iconR, fillPaint)
       strokePaint.color = Color.BLACK
       strokePaint.alpha = 255
       strokePaint.strokeWidth = 3f * unitScale
       canvas.drawCircle(p2X, iconCenterY, iconR, strokePaint)
-      textPaint.textSize = 13f * unitScale
+      textPaint.textSize = 13f * unitScale * iconScaleMult
       textPaint.color = Color.BLACK
-      canvas.drawText(chart.player2.take(3).uppercase(), p2X, iconCenterY + 5f * unitScale, textPaint)
+      val p2Text = (songEffects.oppIconOverride ?: chart.player2).take(3).uppercase()
+      canvas.drawText(p2Text, p2X, iconCenterY + 5f * unitScale * iconScaleMult, textPaint)
     }
+    canvas.restore()
 
-    // Player icon (right of split; supports separate win/lose bitmaps or 2/3-frame strip)
-    val p1X = splitX + 30f * unitScale
+    // Player icon
+    val p1X = splitX + iconGap
     val bfCustom = when {
+      songEffects.bfIconOverride != null && hud.bfAltIconBitmap != null -> hud.bfAltIconBitmap to true
       bfWinning && hud.bfWinningIconBitmap != null -> hud.bfWinningIconBitmap to true
       bfLosing && hud.bfLosingIconBitmap != null -> hud.bfLosingIconBitmap to true
       else -> hud.bfIconBitmap to false
     }
-    if (bfCustom.first != null) {
+    canvas.save()
+    canvas.rotate(bop.bfTiltDeg, p1X, iconCenterY)
+    if (bfCustom.first != null && (songEffects.bfIconOverride == null || hud.bfAltIconBitmap != null)) {
       drawHealthIconBitmap(
         bmp = bfCustom.first!!,
         cx = p1X,
@@ -615,44 +628,62 @@ class FnfStageBitmapRenderer(
         forceSingleFrame = bfCustom.second,
       )
     } else {
-      val iconR = 22f * unitScale * iconPulse
-      fillPaint.color = hud.bfBarColorArgb
+      val iconR = 22f * unitScale * iconScaleMult * bop.scale
+      fillPaint.color = bfBarCol
       canvas.drawCircle(p1X, iconCenterY, iconR, fillPaint)
       strokePaint.color = Color.BLACK
       strokePaint.alpha = 255
       strokePaint.strokeWidth = 3f * unitScale
       canvas.drawCircle(p1X, iconCenterY, iconR, strokePaint)
-      textPaint.textSize = 13f * unitScale
+      textPaint.textSize = 13f * unitScale * iconScaleMult
       textPaint.color = Color.BLACK
-      canvas.drawText(chart.player1.take(3).uppercase(), p1X, iconCenterY + 5f * unitScale, textPaint)
+      val p1Text = (songEffects.bfIconOverride ?: chart.player1).take(3).uppercase()
+      canvas.drawText(p1Text, p1X, iconCenterY + 5f * unitScale * iconScaleMult, textPaint)
     }
+    canvas.restore()
 
-    // Score & Rating strip
+    val popup = hud.customRatingPopup
+
+    // Score & Rating strip (supports individual 0..9 score PNG digits or classic text)
     if (hud.showScoreText) {
-      val prefix = if (hud.customHudTitle.isNotBlank()) "${hud.customHudTitle.trim()} | " else ""
-      textPaint.textSize = 14f * unitScale
-      textPaint.color = Color.WHITE
-      val text = "${prefix}Score: ${stats.score} | Misses: ${stats.misses} | Rating: ${stats.ratingLabel} (${stats.accuracyPct.toInt()}%)"
-      canvas.drawText(text, centerX, barY + barH + 24f * unitScale, textPaint)
+      if (popup.enabled && popup.detectedIndividualDigitsCount > 0) {
+        val scoreDigits = stats.score.toString()
+        val digitStep = 22f * unitScale
+        val scoreY = barY + barH + 24f * unitScale
+        val scoreStartX = centerX - ((scoreDigits.length - 1) * digitStep) / 2f
+        scoreDigits.forEachIndexed { idx, ch ->
+          val dBmp = popup.digitPngBitmaps[ch.digitToInt()]
+          if (dBmp != null) {
+            drawIndividualBitmap(dBmp, scoreStartX + idx * digitStep, scoreY, 24f * unitScale, 255)
+          }
+        }
+      } else {
+        val prefix = if (hud.customHudTitle.isNotBlank()) "${hud.customHudTitle.trim()} | " else ""
+        textPaint.textSize = 14f * unitScale
+        textPaint.color = Color.WHITE
+        val text = "${prefix}Score: ${stats.score} | Misses: ${stats.misses} | Rating: ${stats.ratingLabel} (${stats.accuracyPct.toInt()}%)"
+        canvas.drawText(text, centerX, barY + barH + 24f * unitScale, textPaint)
+      }
     }
 
-    // Hit Rating & Combo Popup (Custom Spritesheet+XML or Classic Vector Text)
-    if (hud.showRatingPopup && stats.lastHitAgeMs <= 520.0 && stats.combo > 0) {
-      val popup = hud.customRatingPopup
+    // Hit Rating & Combo Popup (Individual PNGs per rating including Miss -> Sparrow XML -> Text)
+    if (hud.showRatingPopup && stats.lastHitAgeMs <= 520.0 && (stats.combo > 0 || stats.ratingLabel == "Miss")) {
       val p = (stats.lastHitAgeMs / 520.0).toFloat().coerceIn(0f, 1f)
       val fade = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
       val alphaInt = (fade * 255f).toInt().coerceIn(0, 255)
       val secT = (stats.lastHitAgeMs / 1000.0).toFloat()
       val hopY = (-165f * secT + 310f * secT * secT) * unitScale
+      val popCx = width * 0.56f
+      val popCy = height * 0.44f + hopY
 
-      if (popup.isReady && popup.bitmap != null) {
-        val sheet = popup.bitmap
-        val popCx = width * 0.56f
-        val popCy = height * 0.44f + hopY
+      val indBmp = if (popup.enabled) popup.individualRatingBitmap(stats.ratingLabel) else null
+      if (indBmp != null) {
+        drawIndividualBitmap(indBmp, popCx, popCy, 108f * unitScale, alphaInt)
+      } else if (popup.isSheetReady && popup.bitmap != null) {
         val ratingSub = popup.frameForRating(stats.ratingLabel, stats.lastHitAgeMs)
         if (ratingSub != null) {
           drawSparrowSprite(
-            sheet = sheet,
+            sheet = popup.bitmap,
             sub = ratingSub,
             cx = popCx,
             cy = popCy,
@@ -664,15 +695,29 @@ class FnfStageBitmapRenderer(
             isHurt = false,
           )
         }
-        if (popup.detectedDigitsCount > 0) {
-          val digitsStr = stats.combo.toString().padStart(3, '0')
-          val stepDigit = 36f * unitScale
-          val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
-          digitsStr.forEachIndexed { idx, ch ->
-            val dSub = popup.frameForDigit(ch.digitToInt(), stats.lastHitAgeMs)
+      } else {
+        textPaint.textSize = 26f * unitScale
+        textPaint.color = if (stats.ratingLabel == "Miss") 0xFFFF2B56.toInt() else 0xFF00E5FF.toInt()
+        textPaint.alpha = alphaInt
+        val txt = if (stats.ratingLabel == "Miss") "MISS" else "${stats.ratingLabel.uppercase()}  ${stats.combo}x"
+        canvas.drawText(txt, centerX, height * 0.48f + hopY, textPaint)
+        textPaint.alpha = 255
+      }
+
+      if (stats.combo > 0 && popup.enabled && (popup.detectedIndividualDigitsCount > 0 || (popup.isSheetReady && popup.detectedDigitsCount > 0))) {
+        val digitsStr = stats.combo.toString().padStart(3, '0')
+        val stepDigit = 36f * unitScale
+        val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
+        digitsStr.forEachIndexed { idx, ch ->
+          val d = ch.digitToInt()
+          val dBmp = popup.digitPngBitmaps[d]
+          if (dBmp != null) {
+            drawIndividualBitmap(dBmp, startX + idx * stepDigit, popCy + 58f * unitScale, 46f * unitScale, alphaInt)
+          } else if (popup.isSheetReady && popup.bitmap != null) {
+            val dSub = popup.frameForDigit(d, stats.lastHitAgeMs)
             if (dSub != null) {
               drawSparrowSprite(
-                sheet = sheet,
+                sheet = popup.bitmap,
                 sub = dSub,
                 cx = startX + idx * stepDigit,
                 cy = popCy + 58f * unitScale,
@@ -686,14 +731,25 @@ class FnfStageBitmapRenderer(
             }
           }
         }
-      } else {
-        textPaint.textSize = 26f * unitScale
-        textPaint.color = 0xFF00E5FF.toInt()
-        textPaint.alpha = alphaInt
-        canvas.drawText("${stats.ratingLabel.uppercase()}  ${stats.combo}x", centerX, height * 0.48f + hopY, textPaint)
-        textPaint.alpha = 255
       }
     }
+  }
+
+  private fun drawIndividualBitmap(
+    bmp: Bitmap,
+    cx: Float,
+    cy: Float,
+    targetHeight: Float,
+    alphaInt: Int,
+  ) {
+    srcRect.set(0, 0, bmp.width, bmp.height)
+    val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+    val drawH = targetHeight
+    val drawW = targetHeight * aspect
+    dstRect.set(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
+    spritePaint.alpha = alphaInt.coerceIn(0, 255)
+    spritePaint.colorFilter = null
+    canvas.drawBitmap(bmp, srcRect, dstRect, spritePaint)
   }
 
   private fun drawHealthIconBitmap(

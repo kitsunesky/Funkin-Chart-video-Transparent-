@@ -659,6 +659,105 @@ class FunkinChartEngineTest {
     assertEquals(1f, resetAll.noteAlpha, 0.01f)
   }
 
+  @Test
+  fun `mutual mirror, unlimited positions, scroll layout modcharts, change icon, and icon bop work`() {
+    // 1. Unlimited positions & Mutual Mirror inversion
+    val mutualEvent = ModchartEvent(
+      name = "Unlimited Mutual",
+      target = ModchartTarget.OPPONENT,
+      startStep = 0f,
+      endStep = 4f,
+      behavior = ModchartBehavior.STEP_INSTANT,
+      mutualMirror = true,
+      offsetX = -3200f,
+      offsetY = 2400f,
+      angleDeg = 1440f,
+    )
+    assertTrue(mutualEvent.matchesLane(0))
+    assertTrue(mutualEvent.matchesLane(6))
+
+    val oppXf = ModchartEngine.evaluateLaneTransform(lane = 0, timeMs = 0.0, currentStep = 1.0, events = listOf(mutualEvent))
+    val bfXf = ModchartEngine.evaluateLaneTransform(lane = 4, timeMs = 0.0, currentStep = 1.0, events = listOf(mutualEvent))
+    assertEquals(-3200f, oppXf.offsetX, 0.01f)
+    assertEquals(3200f, bfXf.offsetX, 0.01f)
+    assertEquals(2400f, oppXf.offsetY, 0.01f)
+    assertEquals(2400f, bfXf.offsetY, 0.01f)
+    assertEquals(1440f, oppXf.angleDeg, 0.01f)
+    assertEquals(-1440f, bfXf.angleDeg, 0.01f)
+
+    // 2. Upscroll / Downscroll / Middlescroll modchart state transitions
+    val layoutEvents = listOf(
+      ModchartEngine.createPresetEvent("To Downscroll", 4f),
+      ModchartEngine.createPresetEvent("To Middlescroll", 8f).copy(easing = ModchartEasing.LINEAR),
+    )
+    val before = ModchartEngine.evaluateLayoutState(currentStep = 2.0, baseDownscroll = false, baseMiddlescroll = false, events = layoutEvents)
+    assertFalse(before.downscroll)
+    assertEquals(0f, before.downscrollBlend, 0.01f)
+    assertFalse(before.middlescroll)
+
+    val mid = ModchartEngine.evaluateLayoutState(currentStep = 14.0, baseDownscroll = false, baseMiddlescroll = false, events = layoutEvents)
+    assertTrue(mid.downscroll)
+    assertEquals(1f, mid.downscrollBlend, 0.01f)
+    assertEquals(0.5f, mid.middlescrollBlend, 0.01f)
+
+    val after = ModchartEngine.evaluateLayoutState(currentStep = 22.0, baseDownscroll = false, baseMiddlescroll = false, events = layoutEvents)
+    assertTrue(after.downscroll)
+    assertTrue(after.middlescroll)
+    assertEquals(1f, after.middlescrollBlend, 0.01f)
+
+    // 3. Change Icon song event & Miss rating tracking
+    val iconChart = FnfChart(
+      songName = "IconTest",
+      bpm = 120f,
+      speed = 2.5f,
+      sections = listOf(
+        FnfSection(
+          index = 0,
+          bpm = 120f,
+          mustHitSection = true,
+          notes = listOf(FnfNote(strumTimeMs = 1500.0, lane = 4, noteType = "Hurt Note")),
+        )
+      ),
+      events = listOf(
+        FnfSongEvent(timeMs = 500.0, eventName = "Change Icon", value1 = "opp", value2 = "pico"),
+        FnfSongEvent(timeMs = 1000.0, eventName = "Change Icon", value1 = "bf", value2 = "alt"),
+        FnfSongEvent(timeMs = 2000.0, eventName = "Change Icon", value1 = "opp", value2 = "default"),
+      ),
+    )
+    val fx1 = StageEvaluator.evaluateSongEvents(iconChart, timeMs = 1200.0)
+    assertEquals("pico", fx1.oppIconOverride)
+    assertEquals("alt", fx1.bfIconOverride)
+
+    val fx2 = StageEvaluator.evaluateSongEvents(iconChart, timeMs = 2200.0)
+    assertEquals(null, fx2.oppIconOverride)
+    assertEquals("alt", fx2.bfIconOverride)
+
+    val statsMiss = StageEvaluator.evaluateHudStats(iconChart.allNotesSorted(), timeMs = 1600.0)
+    assertEquals("Miss", statsMiss.ratingLabel)
+    assertEquals(1, statsMiss.misses)
+
+    // 4. Icon Bop calculation & Rating XML miss extraction
+    val hudCfg = com.example.model.CustomHudConfig(
+      iconBopStrength = 0.4f,
+      iconBopBeats = 2,
+      iconBopTiltDeg = 20f,
+      iconBopStyle = com.example.model.IconBopStyle.PSYCH_TILT,
+    )
+    val bopAtBeat = StageEvaluator.computeIconBop(timeMs = 0.0, effectiveBpm = 120f, hud = hudCfg)
+    assertEquals(1.4f, bopAtBeat.scale, 0.01f)
+    assertEquals(-20f, bopAtBeat.oppTiltDeg, 0.01f)
+    assertEquals(20f, bopAtBeat.bfTiltDeg, 0.01f)
+
+    val missXml = """
+      <TextureAtlas imagePath="ratings.png">
+        <SubTexture name="sick0000" x="0" y="0" width="200" height="100"/>
+        <SubTexture name="miss0000" x="0" y="100" width="200" height="100"/>
+      </TextureAtlas>
+    """.trimIndent()
+    val parsedMissPopup = SparrowXmlParser.parseRatingPopup(missXml).getOrThrow()
+    assertEquals("miss0000", parsedMissPopup.frameForRating("Miss", 0.0)?.name)
+  }
+
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {
     outer@ for (i in 0..(haystack.size - needle.size)) {
       for (j in needle.indices) {
