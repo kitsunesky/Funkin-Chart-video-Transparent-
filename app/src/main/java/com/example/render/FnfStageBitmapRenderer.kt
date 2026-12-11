@@ -505,7 +505,10 @@ class FnfStageBitmapRenderer(
     hud: CustomHudConfig,
     songEffects: StageEventEffects,
   ) {
-    val stats = StageEvaluator.evaluateHudStats(allNotes, timeMs)
+    val stats = StageEvaluator.evaluateHudStats(allNotes, timeMs, hud.healthDrain)
+    val fontScale = hud.statsFontScale.coerceIn(0.6f, 1.8f)
+    val statsTypeface = hud.resolveTypeface()
+    val defaultTypeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     val oppBarCol = StageEvaluator.resolveCharacterColorArgb(songEffects.oppIconOverride, hud.oppBarColorArgb)
     val bfBarCol = StageEvaluator.resolveCharacterColorArgb(songEffects.bfIconOverride, hud.bfBarColorArgb)
     val barW = (560f * unitScale * hud.healthBarLengthScale.coerceIn(0.35f, 1.85f)).coerceIn(100f, width * 0.94f)
@@ -536,14 +539,16 @@ class FnfStageBitmapRenderer(
       tailRect.set(tbLeft, tbY, tbLeft + tbW * frac, tbY + tbH)
       canvas.drawRoundRect(tailRect, 6f * unitScale, 6f * unitScale, fillPaint)
 
-      textPaint.textSize = 11f * unitScale
-      textPaint.color = Color.WHITE
+      textPaint.typeface = statsTypeface
+      textPaint.textSize = 11f * unitScale * fontScale.coerceAtMost(1.35f)
+      textPaint.color = hud.statsFontColorArgb
       canvas.drawText(
         "${chart.songName.uppercase()}  ${formatClock(timeMs)} / ${formatClock(totalMs)}",
         centerX,
         tbY + tbH - 2.5f * unitScale,
         textPaint,
       )
+      textPaint.typeface = defaultTypeface
     }
 
     // Black Health Bar frame
@@ -659,10 +664,12 @@ class FnfStageBitmapRenderer(
         }
       } else {
         val prefix = if (hud.customHudTitle.isNotBlank()) "${hud.customHudTitle.trim()} | " else ""
-        textPaint.textSize = 14f * unitScale
-        textPaint.color = Color.WHITE
+        textPaint.typeface = statsTypeface
+        textPaint.textSize = 14f * unitScale * fontScale
+        textPaint.color = hud.statsFontColorArgb
         val text = "${prefix}Score: ${stats.score} | Misses: ${stats.misses} | Rating: ${stats.ratingLabel} (${stats.accuracyPct.toInt()}%)"
         canvas.drawText(text, centerX, barY + barH + 24f * unitScale, textPaint)
+        textPaint.typeface = defaultTypeface
       }
     }
 
@@ -696,12 +703,14 @@ class FnfStageBitmapRenderer(
           )
         }
       } else {
-        textPaint.textSize = 26f * unitScale
-        textPaint.color = if (stats.ratingLabel == "Miss") 0xFFFF2B56.toInt() else 0xFF00E5FF.toInt()
+        textPaint.typeface = statsTypeface
+        textPaint.textSize = 26f * unitScale * fontScale
+        textPaint.color = if (stats.ratingLabel == "Miss") 0xFFFF2B56.toInt() else hud.statsFontColorArgb
         textPaint.alpha = alphaInt
         val txt = if (stats.ratingLabel == "Miss") "MISS" else "${stats.ratingLabel.uppercase()}  ${stats.combo}x"
         canvas.drawText(txt, centerX, height * 0.48f + hopY, textPaint)
         textPaint.alpha = 255
+        textPaint.typeface = defaultTypeface
       }
 
       if (stats.combo > 0 && popup.enabled && (popup.detectedIndividualDigitsCount > 0 || (popup.isSheetReady && popup.detectedDigitsCount > 0))) {

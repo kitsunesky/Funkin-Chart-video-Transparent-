@@ -24,6 +24,30 @@
     { eventName: "Change Icon", defaultVal1: "opp", defaultVal2: "pico" },
     { eventName: "Set GF Speed", defaultVal1: "2", defaultVal2: "" }
   ];
+  var CHANGELOG_VERSION = "0.10";
+  var STORAGE_CHANGELOG_KEY = "fc_v010_changelog_dismissed";
+  var STORAGE_PACKS_KEY = "fc_v010_skin_packs";
+  var STORAGE_ACCOUNTS_KEY = "fc_v010_accounts";
+  var STORAGE_LAST_CODE_KEY = "fc_v010_last_code";
+  var STATS_FONT_COLORS = ["#FFFFFF", "#00E5FF", "#FF2A7A", "#FFE600", "#12FA05", "#AF66CE"];
+  var DRAIN_PRESETS = {
+    STANDARD: {
+      enabled: true, opponentDrainEnabled: true, playerGainPerHit: 0.045, holdGainBonus: 0.04,
+      opponentDrainPerHit: 0.015, opponentDrainPerHold: 0.008, opponentDrainFloor: 0.30, missPenalty: 0.28, startingHealth: 1.0
+    },
+    HARD_DRAIN: {
+      enabled: true, opponentDrainEnabled: true, playerGainPerHit: 0.032, holdGainBonus: 0.028,
+      opponentDrainPerHit: 0.032, opponentDrainPerHold: 0.018, opponentDrainFloor: 0.14, missPenalty: 0.38, startingHealth: 1.0
+    },
+    FAIR_TRADE: {
+      enabled: true, opponentDrainEnabled: true, playerGainPerHit: 0.045, holdGainBonus: 0.04,
+      opponentDrainPerHit: 0.022, opponentDrainPerHold: 0.012, opponentDrainFloor: 0.22, missPenalty: 0.24, startingHealth: 1.0
+    },
+    TRAINING_NO_DRAIN: {
+      enabled: false, opponentDrainEnabled: false, playerGainPerHit: 0.045, holdGainBonus: 0.04,
+      opponentDrainPerHit: 0, opponentDrainPerHold: 0, opponentDrainFloor: 1.0, missPenalty: 0, startingHealth: 1.0
+    }
+  };
 
   var state = {
     chart: null,
@@ -117,8 +141,16 @@
         detectedDigits: 0,
         totalFrames: 0,
         enabled: true
-      }
+      },
+      healthDrain: Object.assign({}, DRAIN_PRESETS.STANDARD),
+      statsFontPreset: "DEFAULT_MONO",
+      statsFontName: null,
+      statsFontFamily: null,
+      statsFontScale: 1.0,
+      statsFontColor: "#FFFFFF"
     },
+    activeSkinPackId: null,
+    activeAccessCode: null,
     exportFormat: "WEBM_ALPHA",
     exportTargetEngine: "PSYCH",
     exportSignal: null
@@ -771,6 +803,580 @@
     }
     el("rating-status").textContent = rpMsg.join(" | ");
     if (FC.renderRatingPreview) FC.renderRatingPreview(el("rating-preview-canvas"), rp);
+
+    // Custom Stats Font UI sync
+    var fontScale = hud.statsFontScale != null ? Number(hud.statsFontScale) : 1.0;
+    var fontColor = (hud.statsFontColor || "#FFFFFF").toUpperCase();
+    var fontPreset = hud.statsFontPreset || "DEFAULT_MONO";
+    document.querySelectorAll("#stats-font-preset-row .fc-chip").forEach(function (c) {
+      c.classList.toggle("fc-chip-active", !hud.statsFontFamily && c.getAttribute("data-fontpreset") === fontPreset);
+    });
+    el("hud-font-scale").value = String(fontScale);
+    el("val-font-scale").textContent = Math.round(fontScale * 100) + "%";
+    el("input-font-color").value = fontColor;
+    el("input-font-color-hex").value = fontColor;
+    var activeFontLabel = hud.statsFontFamily ? ("Custom: " + (hud.statsFontName || hud.statsFontFamily)) : (fontPreset === "BOLD_SANS" ? "Bold Sans" : (fontPreset === "SERIF_CLASSIC" ? "Classic Serif" : "FNF Mono"));
+    el("stats-font-status").textContent = "Font: " + activeFontLabel + " | Scale: " + Math.round(fontScale * 100) + "% | Color: " + fontColor;
+    var swatchRow = el("stats-font-swatches");
+    swatchRow.innerHTML = "";
+    STATS_FONT_COLORS.forEach(function (hex) {
+      var sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "fc-swatch" + (fontColor === hex ? " active" : "");
+      sw.style.background = hex;
+      sw.title = hex;
+      sw.onclick = function () {
+        state.customHud.statsFontColor = hex;
+        refreshAll();
+      };
+      swatchRow.appendChild(sw);
+    });
+
+    // Health Drain Editor UI sync
+    var hd = hud.healthDrain || (hud.healthDrain = Object.assign({}, DRAIN_PRESETS.STANDARD));
+    el("chip-drain-enabled").classList.toggle("fc-chip-active", hd.enabled !== false);
+    el("chip-drain-enabled").textContent = hd.enabled !== false ? "Health Drain: ON" : "Health Drain: OFF";
+    el("chip-opp-drain-enabled").classList.toggle("fc-chip-active", hd.opponentDrainEnabled !== false);
+    el("chip-opp-drain-enabled").textContent = hd.opponentDrainEnabled !== false ? "Opponent Drain: ON" : "Opponent Drain: OFF";
+    document.querySelectorAll("#drain-preset-row .fc-chip").forEach(function (c) {
+      var pid = c.getAttribute("data-drainpreset");
+      var pObj = DRAIN_PRESETS[pid];
+      var match = pObj &&
+        hd.enabled === pObj.enabled &&
+        hd.opponentDrainEnabled === pObj.opponentDrainEnabled &&
+        Math.abs(hd.playerGainPerHit - pObj.playerGainPerHit) < 0.002 &&
+        Math.abs(hd.opponentDrainPerHit - pObj.opponentDrainPerHit) < 0.002 &&
+        Math.abs(hd.missPenalty - pObj.missPenalty) < 0.005;
+      c.classList.toggle("fc-chip-active", Boolean(match));
+    });
+    el("drain-start-hp").value = String(hd.startingHealth);
+    el("val-drain-start").textContent = Math.round((hd.startingHealth / 2) * 100) + "%";
+    el("drain-player-gain").value = String(hd.playerGainPerHit);
+    el("val-drain-gain").textContent = "+" + (hd.playerGainPerHit * 100).toFixed(1) + "%";
+    el("drain-hold-gain").value = String(hd.holdGainBonus);
+    el("val-drain-hold").textContent = "+" + (hd.holdGainBonus * 100).toFixed(1) + "%";
+    el("drain-opp-hit").value = String(hd.opponentDrainPerHit);
+    el("val-drain-opp-hit").textContent = "-" + (hd.opponentDrainPerHit * 100).toFixed(1) + "%";
+    el("drain-opp-hold").value = String(hd.opponentDrainPerHold);
+    el("val-drain-opp-hold").textContent = "-" + (hd.opponentDrainPerHold * 100).toFixed(1) + "%";
+    el("drain-opp-floor").value = String(hd.opponentDrainFloor);
+    el("val-drain-opp-floor").textContent = Math.round((hd.opponentDrainFloor / 2) * 100) + "% HP";
+    el("drain-miss-penalty").value = String(hd.missPenalty);
+    el("val-drain-miss").textContent = "-" + Math.round(hd.missPenalty * 100) + "%";
+
+    refreshSkinPackList();
+  }
+
+  // --- Custom Skin Pack Collection Helpers ---
+
+  var cachedBuiltInPacks = null;
+
+  function renderArrowTile(ctx, cx, cy, size, color, strokeColor, pixelMode) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = strokeColor || "#141624";
+    ctx.lineWidth = pixelMode ? 4 : 5;
+    if (pixelMode) {
+      var s = size * 0.42;
+      ctx.fillRect(-s, -s, s * 2, s * 2);
+      ctx.strokeRect(-s, -s, s * 2, s * 2);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(-s * 0.45, -s * 0.45, s * 0.9, s * 0.9);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 0.44);
+      ctx.lineTo(size * 0.44, 0);
+      ctx.lineTo(size * 0.16, 0);
+      ctx.lineTo(size * 0.16, size * 0.42);
+      ctx.lineTo(-size * 0.16, size * 0.42);
+      ctx.lineTo(-size * 0.16, 0);
+      ctx.lineTo(-size * 0.44, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function makeTextBadgeDataUrl(text, colorHex, width, height) {
+    var c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    var ctx = c.getContext("2d");
+    ctx.font = "900 " + Math.round(height * 0.62) + "px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = "#080912";
+    ctx.strokeText(text, width / 2, height / 2);
+    ctx.fillStyle = colorHex;
+    ctx.fillText(text, width / 2, height / 2);
+    return c.toDataURL("image/png");
+  }
+
+  function generateProceduralStarterPack(id, name, palette, pixelMode) {
+    var dirs = ["left", "down", "up", "right"];
+    var colorNames = ["purple", "blue", "green", "red"];
+    var dirNamesUpper = ["LEFT", "DOWN", "UP", "RIGHT"];
+
+    var noteCanvas = document.createElement("canvas");
+    noteCanvas.width = 512;
+    noteCanvas.height = 512;
+    var nCtx = noteCanvas.getContext("2d");
+    var xmlParts = ['<?xml version="1.0" encoding="utf-8"?>', '<TextureAtlas imagePath="NOTE_assets.png">'];
+
+    for (var i = 0; i < 4; i++) {
+      var col = palette[i];
+      var y = i * 128;
+      renderArrowTile(nCtx, 64, y + 64, 112, "#2A2D3E", "#98A0B8", pixelMode);
+      xmlParts.push('<SubTexture name="arrow' + dirNamesUpper[i] + '0000" x="0" y="' + y + '" width="128" height="128"/>');
+      renderArrowTile(nCtx, 192, y + 64, 112, col, "#FFFFFF", pixelMode);
+      xmlParts.push('<SubTexture name="' + colorNames[i] + '0000" x="128" y="' + y + '" width="128" height="128"/>');
+      renderArrowTile(nCtx, 320, y + 64, 120, "#FFFFFF", col, pixelMode);
+      xmlParts.push('<SubTexture name="' + dirs[i] + ' confirm0000" x="256" y="' + y + '" width="128" height="128"/>');
+      nCtx.fillStyle = col;
+      nCtx.fillRect(404, y + 10, 44, 108);
+      xmlParts.push('<SubTexture name="' + colorNames[i] + ' hold piece0000" x="384" y="' + y + '" width="64" height="128"/>');
+      nCtx.fillRect(468, y + 10, 44, 90);
+      var endName = i === 0 ? "pruple end hold0000" : colorNames[i] + " hold end0000";
+      xmlParts.push('<SubTexture name="' + endName + '" x="448" y="' + y + '" width="64" height="128"/>');
+    }
+    xmlParts.push("</TextureAtlas>");
+
+    var spCanvas = document.createElement("canvas");
+    spCanvas.width = 512;
+    spCanvas.height = 512;
+    var spCtx = spCanvas.getContext("2d");
+    var spXml = ['<?xml version="1.0" encoding="utf-8"?>', '<TextureAtlas imagePath="noteSplashes.png">'];
+    for (var si = 0; si < 4; si++) {
+      var sy = si * 128;
+      var sc = palette[si];
+      for (var fr = 0; fr < 3; fr++) {
+        var sx = fr * 128 + 64;
+        var rad = 20 + fr * 16;
+        spCtx.save();
+        spCtx.globalAlpha = Math.max(0.25, 1 - fr * 0.28);
+        spCtx.strokeStyle = sc;
+        spCtx.lineWidth = pixelMode ? 6 : 8;
+        spCtx.beginPath();
+        spCtx.arc(sx, sy + 64, rad, 0, Math.PI * 2);
+        spCtx.stroke();
+        spCtx.fillStyle = "#FFFFFF";
+        spCtx.beginPath();
+        spCtx.arc(sx, sy + 64, Math.max(4, 14 - fr * 4), 0, Math.PI * 2);
+        spCtx.fill();
+        spCtx.restore();
+        spXml.push('<SubTexture name="note splash ' + colorNames[si] + ' 1000' + fr + '" x="' + (fr * 128) + '" y="' + sy + '" width="128" height="128"/>');
+      }
+    }
+    spXml.push("</TextureAtlas>");
+
+    var ratingDataUrls = {
+      sick: makeTextBadgeDataUrl("SICK!!", palette[1], 240, 96),
+      good: makeTextBadgeDataUrl("GOOD!", palette[2], 240, 96),
+      bad: makeTextBadgeDataUrl("BAD", "#FFA726", 200, 96),
+      shit: makeTextBadgeDataUrl("SHIT", palette[0], 200, 96),
+      miss: makeTextBadgeDataUrl("MISS", palette[3], 220, 96)
+    };
+    var digitDataUrls = {};
+    for (var d = 0; d <= 9; d++) {
+      digitDataUrls[d] = makeTextBadgeDataUrl(String(d), d % 2 === 0 ? palette[1] : "#FFFFFF", 76, 96);
+    }
+
+    return {
+      id: id,
+      name: name,
+      isBuiltIn: true,
+      noteskinPreset: "PSYCH",
+      noteskinPngDataUrl: noteCanvas.toDataURL("image/png"),
+      noteskinXml: xmlParts.join("\n"),
+      splashPngDataUrl: spCanvas.toDataURL("image/png"),
+      splashXml: spXml.join("\n"),
+      ratingPngDataUrls: ratingDataUrls,
+      digitPngDataUrls: digitDataUrls
+    };
+  }
+
+  function getBuiltInPacks() {
+    if (!cachedBuiltInPacks) {
+      cachedBuiltInPacks = [
+        generateProceduralStarterPack("pack_builtin_neon", "2021 Neon Classic", ["#C24B99", "#00FFFF", "#12FA05", "#F9393F"], false),
+        generateProceduralStarterPack("pack_builtin_retro", "Pixel Retro Pack", ["#FF55FF", "#55FFFF", "#55FF55", "#FF5555"], true)
+      ];
+    }
+    return cachedBuiltInPacks;
+  }
+
+  function readUserSkinPacks() {
+    try {
+      var raw = localStorage.getItem(STORAGE_PACKS_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeUserSkinPacks(list) {
+    localStorage.setItem(STORAGE_PACKS_KEY, JSON.stringify(list));
+  }
+
+  function imgToDataUrl(img) {
+    if (!img) return null;
+    try {
+      var c = document.createElement("canvas");
+      c.width = img.naturalWidth || img.width || 128;
+      c.height = img.naturalHeight || img.height || 128;
+      c.getContext("2d").drawImage(img, 0, 0);
+      return c.toDataURL("image/png");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function loadDataUrlImage(dataUrl) {
+    return new Promise(function (resolve) {
+      if (!dataUrl) { resolve(null); return; }
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { resolve(null); };
+      img.src = dataUrl;
+    });
+  }
+
+  async function applySkinPack(pack) {
+    if (!pack) return;
+    if (pack.noteskinPngDataUrl && pack.noteskinXml) {
+      var nkImg = await loadDataUrlImage(pack.noteskinPngDataUrl);
+      if (nkImg) {
+        state.noteskin.image = nkImg;
+        state.noteskin.sheetName = pack.name + "_NOTE_assets.png";
+        state.noteskin.rawXml = pack.noteskinXml;
+        state.noteskin.xmlName = pack.name + "_NOTE_assets.xml";
+        state.noteskin.preset = pack.noteskinPreset || "AUTO";
+        state.noteskin.atlas = FC.parseSparrowXml(pack.noteskinXml, state.noteskin.preset);
+        state.noteskin.enabled = true;
+      }
+    }
+    if (pack.splashPngDataUrl && pack.splashXml) {
+      var spImg = await loadDataUrlImage(pack.splashPngDataUrl);
+      if (spImg) {
+        var parsedSp = FC.parseSplashXml(pack.splashXml);
+        state.customSplash.image = spImg;
+        state.customSplash.sheetName = pack.name + "_splashes.png";
+        state.customSplash.rawXml = pack.splashXml;
+        state.customSplash.xmlName = pack.name + "_splashes.xml";
+        state.customSplash.byDirection = parsedSp.byDirection;
+        state.customSplash.totalFrames = parsedSp.totalFrames;
+        state.customSplash.detectedDirs = parsedSp.detectedDirs;
+        state.customSplash.enabled = true;
+      }
+    }
+    var rp = state.customHud.ratingPopup;
+    if (pack.ratingSheetDataUrl && pack.ratingXml) {
+      var rImg = await loadDataUrlImage(pack.ratingSheetDataUrl);
+      if (rImg) {
+        var parsedR = FC.parseRatingPopupXml(pack.ratingXml);
+        rp.image = rImg;
+        rp.sheetName = pack.name + "_ratings.png";
+        rp.rawXml = pack.ratingXml;
+        rp.xmlName = pack.name + "_ratings.xml";
+        rp.sick = parsedR.sick;
+        rp.good = parsedR.good;
+        rp.bad = parsedR.bad;
+        rp.shit = parsedR.shit;
+        rp.miss = parsedR.miss || [];
+        rp.digits = parsedR.digits;
+        rp.detectedRatings = parsedR.detectedRatings;
+        rp.detectedDigits = parsedR.detectedDigits;
+        rp.totalFrames = parsedR.totalFrames;
+        rp.enabled = true;
+        state.customHud.showRatingPopup = true;
+      }
+    }
+    if (pack.ratingPngDataUrls) {
+      rp.ratingPngs = {};
+      rp.ratingPngNames = {};
+      var rKeys = ["sick", "good", "bad", "shit", "miss"];
+      for (var rk = 0; rk < rKeys.length; rk++) {
+        var slot = rKeys[rk];
+        if (pack.ratingPngDataUrls[slot]) {
+          var slotImg = await loadDataUrlImage(pack.ratingPngDataUrls[slot]);
+          if (slotImg) {
+            rp.ratingPngs[slot] = slotImg;
+            rp.ratingPngNames[slot] = slot + ".png";
+            rp.enabled = true;
+            state.customHud.showRatingPopup = true;
+          }
+        }
+      }
+    }
+    if (pack.digitPngDataUrls) {
+      rp.digitPngs = {};
+      rp.digitPngNames = {};
+      for (var d = 0; d <= 9; d++) {
+        if (pack.digitPngDataUrls[d]) {
+          var dImg = await loadDataUrlImage(pack.digitPngDataUrls[d]);
+          if (dImg) {
+            rp.digitPngs[d] = dImg;
+            rp.digitPngNames[d] = d + ".png";
+          }
+        }
+      }
+    }
+    state.activeSkinPackId = pack.id;
+    refreshAll();
+    showToast("Applied skin pack: " + pack.name);
+  }
+
+  function refreshSkinPackList() {
+    var listEl = el("skin-pack-list");
+    if (!listEl) return;
+    var allPacks = getBuiltInPacks().concat(readUserSkinPacks());
+    el("skin-pack-status").textContent = allPacks.length + " skin pack(s) available" + (state.activeSkinPackId ? " | Active pack selected" : "");
+    listEl.innerHTML = "";
+    allPacks.forEach(function (pack) {
+      var card = document.createElement("div");
+      card.className = "fc-pack-card" + (state.activeSkinPackId === pack.id ? " active" : "");
+
+      var head = document.createElement("div");
+      head.className = "fc-pack-head";
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "fc-pack-name";
+      nameSpan.textContent = pack.name + (pack.isBuiltIn ? " (Built-In)" : "");
+      head.appendChild(nameSpan);
+
+      var actions = document.createElement("div");
+      actions.className = "fc-btn-group";
+      var applyBtn = document.createElement("button");
+      applyBtn.type = "button";
+      applyBtn.className = "fc-btn-sm " + (state.activeSkinPackId === pack.id ? "fc-btn-cyan" : "fc-btn-outline");
+      applyBtn.textContent = state.activeSkinPackId === pack.id ? "Applied" : "Apply";
+      applyBtn.onclick = function () { applySkinPack(pack); };
+      actions.appendChild(applyBtn);
+
+      if (!pack.isBuiltIn) {
+        var delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "fc-btn-xs fc-btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = function () {
+          var next = readUserSkinPacks().filter(function (p) { return p.id !== pack.id; });
+          writeUserSkinPacks(next);
+          if (state.activeSkinPackId === pack.id) state.activeSkinPackId = null;
+          refreshSkinPackList();
+          showToast("Deleted skin pack: " + pack.name);
+        };
+        actions.appendChild(delBtn);
+      }
+      head.appendChild(actions);
+      card.appendChild(head);
+
+      var badges = document.createElement("div");
+      badges.className = "fc-pack-badges";
+      if (pack.noteskinPngDataUrl && pack.noteskinXml) badges.innerHTML += '<span class="fc-pack-badge">Noteskin</span>';
+      if (pack.splashPngDataUrl && pack.splashXml) badges.innerHTML += '<span class="fc-pack-badge">Splash</span>';
+      if (pack.ratingSheetDataUrl || (pack.ratingPngDataUrls && Object.keys(pack.ratingPngDataUrls).length)) {
+        badges.innerHTML += '<span class="fc-pack-badge">Rating Popup</span>';
+      }
+      if (pack.digitPngDataUrls && Object.keys(pack.digitPngDataUrls).length) {
+        badges.innerHTML += '<span class="fc-pack-badge">0-9 Digits</span>';
+      }
+      card.appendChild(badges);
+      listEl.appendChild(card);
+    });
+  }
+
+  function saveCurrentAssetsAsPack() {
+    var nameInput = el("input-pack-name");
+    var packName = (nameInput.value || "").trim() || ("Custom Pack " + (readUserSkinPacks().length + 1));
+    var rp = state.customHud.ratingPopup;
+    var hasNoteskin = Boolean(state.noteskin.image && state.noteskin.rawXml);
+    var hasSplash = Boolean(state.customSplash.image && state.customSplash.rawXml);
+    var rPngUrls = {};
+    ["sick", "good", "bad", "shit", "miss"].forEach(function (k) {
+      if (rp.ratingPngs && rp.ratingPngs[k]) rPngUrls[k] = imgToDataUrl(rp.ratingPngs[k]);
+    });
+    var dPngUrls = {};
+    for (var d = 0; d <= 9; d++) {
+      if (rp.digitPngs && rp.digitPngs[d]) dPngUrls[d] = imgToDataUrl(rp.digitPngs[d]);
+    }
+    var hasRatings = Boolean(rp.image && rp.rawXml) || Object.keys(rPngUrls).length > 0;
+    var hasDigits = Object.keys(dPngUrls).length > 0;
+    if (!hasNoteskin && !hasSplash && !hasRatings && !hasDigits) {
+      showToast("Load a noteskin, splash, rating popup, or score digits before saving a pack.");
+      return;
+    }
+    var pack = {
+      id: "pack_" + Date.now().toString(36),
+      name: packName,
+      isBuiltIn: false,
+      noteskinPreset: state.noteskin.preset || "AUTO",
+      noteskinPngDataUrl: hasNoteskin ? imgToDataUrl(state.noteskin.image) : null,
+      noteskinXml: hasNoteskin ? state.noteskin.rawXml : null,
+      splashPngDataUrl: hasSplash ? imgToDataUrl(state.customSplash.image) : null,
+      splashXml: hasSplash ? state.customSplash.rawXml : null,
+      ratingSheetDataUrl: (rp.image && rp.rawXml) ? imgToDataUrl(rp.image) : null,
+      ratingXml: (rp.image && rp.rawXml) ? rp.rawXml : null,
+      ratingPngDataUrls: rPngUrls,
+      digitPngDataUrls: dPngUrls
+    };
+    try {
+      var list = readUserSkinPacks();
+      list.unshift(pack);
+      writeUserSkinPacks(list);
+      state.activeSkinPackId = pack.id;
+      nameInput.value = "";
+      refreshSkinPackList();
+      showToast("Saved skin pack '" + packName + "' to collection");
+    } catch (err) {
+      showToast("Could not save pack (browser storage quota exceeded for huge PNGs).");
+    }
+  }
+
+  // --- Secret Access Code Account System (No Email / No Password) ---
+
+  function generateSecretAccessCode() {
+    var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    var rnd = new Uint8Array(12);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(rnd);
+    } else {
+      for (var r = 0; r < 12; r++) rnd[r] = Math.floor(Math.random() * 256);
+    }
+    var seg = function (offset) {
+      var out = "";
+      for (var i = 0; i < 4; i++) out += alphabet[rnd[offset + i] % alphabet.length];
+      return out;
+    };
+    return "FC-" + seg(0) + "-" + seg(4) + "-" + seg(8);
+  }
+
+  function normalizeAccessCode(raw) {
+    return String(raw || "").trim().toUpperCase().replace(/\s+/g, "");
+  }
+
+  async function hashAccessCodeHex(rawCode) {
+    var clean = normalizeAccessCode(rawCode);
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      try {
+        var buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(clean));
+        return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+      } catch (_) {}
+    }
+    // Deterministic fallback hash when loaded over plain file:// without crypto.subtle
+    var h1 = 0x811c9dc5;
+    var h2 = 0xdeadbeef;
+    for (var i = 0; i < clean.length; i++) {
+      var ch = clean.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= (ch + i * 31);
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    return ("00000000" + h1.toString(16)).slice(-8) + ("00000000" + h2.toString(16)).slice(-8);
+  }
+
+  function readAccountsMap() {
+    try {
+      var raw = localStorage.getItem(STORAGE_ACCOUNTS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function serializeWorkspaceSnapshot() {
+    var hud = state.customHud;
+    return {
+      savedAt: Date.now(),
+      chart: JSON.parse(JSON.stringify(state.chart)),
+      modchartEvents: JSON.parse(JSON.stringify(state.modchartEvents)),
+      downscroll: state.downscroll,
+      middlescroll: state.middlescroll,
+      showHealthBar: state.showHealthBar,
+      showSplashes: state.showSplashes,
+      activeSkinPackId: state.activeSkinPackId,
+      hudConfig: {
+        oppBarColor: hud.oppBarColor,
+        bfBarColor: hud.bfBarColor,
+        barLengthScale: hud.barLengthScale,
+        barHeightScale: hud.barHeightScale,
+        iconSizeScale: hud.iconSizeScale,
+        iconBopStrength: hud.iconBopStrength,
+        iconBopBeats: hud.iconBopBeats,
+        iconBopTiltDeg: hud.iconBopTiltDeg,
+        iconBopStyle: hud.iconBopStyle,
+        showScoreText: hud.showScoreText,
+        showTimeBar: hud.showTimeBar,
+        showRatingPopup: hud.showRatingPopup,
+        customHudTitle: hud.customHudTitle,
+        healthDrain: Object.assign({}, hud.healthDrain),
+        statsFontPreset: hud.statsFontPreset,
+        statsFontName: hud.statsFontName,
+        statsFontScale: hud.statsFontScale,
+        statsFontColor: hud.statsFontColor
+      }
+    };
+  }
+
+  async function applyWorkspaceSnapshot(snap) {
+    if (!snap || !snap.chart) return;
+    state.isPlaying = false;
+    state.chart = FC.makeChartHelpers(JSON.parse(JSON.stringify(snap.chart)));
+    if (!Array.isArray(state.chart.events)) state.chart.events = [];
+    state.modchartEvents = JSON.parse(JSON.stringify(snap.modchartEvents || [])).map(normalizeModEvent);
+    state.selectedModId = state.modchartEvents.length ? state.modchartEvents[0].id : null;
+    state.selectedSongEventId = state.chart.events.length ? state.chart.events[0].id : null;
+    state.selectedSectionIndex = 0;
+    state.selectedNoteId = null;
+    state.currentTimeMs = 0;
+    if (snap.downscroll != null) state.downscroll = Boolean(snap.downscroll);
+    if (snap.middlescroll != null) state.middlescroll = Boolean(snap.middlescroll);
+    if (snap.showHealthBar != null) state.showHealthBar = Boolean(snap.showHealthBar);
+    if (snap.showSplashes != null) state.showSplashes = Boolean(snap.showSplashes);
+
+    if (snap.hudConfig) {
+      var hc = snap.hudConfig;
+      Object.assign(state.customHud, {
+        oppBarColor: hc.oppBarColor || "#AF66CE",
+        bfBarColor: hc.bfBarColor || "#31B0D1",
+        barLengthScale: hc.barLengthScale != null ? hc.barLengthScale : 1.0,
+        barHeightScale: hc.barHeightScale != null ? hc.barHeightScale : 1.0,
+        iconSizeScale: hc.iconSizeScale != null ? hc.iconSizeScale : 1.0,
+        iconBopStrength: hc.iconBopStrength != null ? hc.iconBopStrength : 0.16,
+        iconBopBeats: hc.iconBopBeats != null ? hc.iconBopBeats : 1,
+        iconBopTiltDeg: hc.iconBopTiltDeg != null ? hc.iconBopTiltDeg : 8,
+        iconBopStyle: hc.iconBopStyle || "CLASSIC",
+        showScoreText: hc.showScoreText !== false,
+        showTimeBar: hc.showTimeBar !== false,
+        showRatingPopup: hc.showRatingPopup !== false,
+        customHudTitle: hc.customHudTitle || "",
+        healthDrain: Object.assign({}, DRAIN_PRESETS.STANDARD, hc.healthDrain || {}),
+        statsFontPreset: hc.statsFontPreset || "DEFAULT_MONO",
+        statsFontName: hc.statsFontName || null,
+        statsFontFamily: null,
+        statsFontScale: hc.statsFontScale != null ? hc.statsFontScale : 1.0,
+        statsFontColor: hc.statsFontColor || "#FFFFFF"
+      });
+    }
+    if (snap.activeSkinPackId) {
+      var matchingPack = getBuiltInPacks().concat(readUserSkinPacks()).find(function (p) { return p.id === snap.activeSkinPackId; });
+      if (matchingPack) {
+        await applySkinPack(matchingPack);
+        return;
+      }
+    }
+    refreshAll();
+  }
+
+  function refreshAccountModalUi() {
+    var code = state.activeAccessCode;
+    el("active-code-display").textContent = code || "Guest Mode (No code linked)";
+    el("btn-copy-code").hidden = !code;
+    el("btn-save-cloud").hidden = !code;
+    el("btn-open-account").textContent = code ? ("Code: " + code.slice(-4)) : "Guest";
   }
 
   function refreshExportEngineChips() {
@@ -915,10 +1521,16 @@
       if (state.exportFormat === "WEBM_ALPHA" || state.exportFormat === "BOTH") {
         await FC.exportWebmAlpha(Object.assign({}, commonOpts, { filename: baseName + "_alpha.webm" }));
       }
+      if (state.exportFormat === "MOV_ALPHA" && !signal.cancelled) {
+        await FC.exportMovAlpha(Object.assign({}, commonOpts, { filename: baseName + "_alpha.mov" }));
+      }
+      if (state.exportFormat === "MP4" && !signal.cancelled) {
+        await FC.exportMp4Video(Object.assign({}, commonOpts, { filename: baseName + ".mp4" }));
+      }
       if ((state.exportFormat === "PNG_ZIP" || state.exportFormat === "BOTH") && !signal.cancelled) {
         await FC.exportPngSequenceZip(Object.assign({}, commonOpts, { filename: baseName + "_frames.zip" }));
       }
-      showToast("Transparent video download complete");
+      showToast("Video export complete");
     } catch (err) {
       showToast(err.message || "Export aborted");
     } finally {
@@ -1718,13 +2330,27 @@
     });
 
     // Export Panel
+    var formatMeta = {
+      WEBM_ALPHA: { label: "Download WebM Alpha", note: "VP8 WebM with embedded alpha channel for transparent overlays." },
+      MOV_ALPHA: { label: "Download MOV Alpha", note: "QuickTime .mov (32-bit RGBA PNG) preserves full alpha transparency." },
+      MP4: { label: "Download MP4 Video", note: "Standard .mp4 on solid black (#000000) for universal playback or Screen/Luma blend." },
+      PNG_ZIP: { label: "Download PNG Sequence ZIP", note: "Lossless 32-bit RGBA PNG frame sequence packaged in ZIP." },
+      BOTH: { label: "Download WebM + PNG ZIP", note: "Downloads WebM Alpha video followed by lossless PNG sequence ZIP." }
+    };
+    function updateExportFormatMeta() {
+      var meta = formatMeta[state.exportFormat] || formatMeta.WEBM_ALPHA;
+      el("btn-download-video").textContent = meta.label;
+      if (el("export-format-note")) el("export-format-note").textContent = meta.note;
+    }
     document.querySelectorAll("#export-format-chips .fc-chip").forEach(function (chip) {
       chip.onclick = function () {
         document.querySelectorAll("#export-format-chips .fc-chip").forEach(function (c) { c.classList.remove("fc-chip-active"); });
         chip.classList.add("fc-chip-active");
         state.exportFormat = chip.getAttribute("data-format");
+        updateExportFormatMeta();
       };
     });
+    updateExportFormatMeta();
     el("chip-exp-opp").onclick = function () { state.showOpponent = !state.showOpponent; refreshAll(); };
     el("chip-exp-bf").onclick = function () { state.showPlayer = !state.showPlayer; refreshAll(); };
     el("chip-exp-down").onclick = function () { state.downscroll = !state.downscroll; refreshAll(); };
@@ -1757,10 +2383,186 @@
       FC.triggerDownload(lua, safeFilename(state.chart.songName) + "_modchart.lua", "text/plain");
       showToast("Downloaded .lua modchart script");
     };
+
+    // v0.10 Custom Skin Pack Collection
+    el("btn-save-pack").onclick = saveCurrentAssetsAsPack;
+
+    // v0.10 Custom Stats Font
+    document.querySelectorAll("#stats-font-preset-row .fc-chip").forEach(function (chip) {
+      chip.onclick = function () {
+        state.customHud.statsFontPreset = chip.getAttribute("data-fontpreset") || "DEFAULT_MONO";
+        state.customHud.statsFontFamily = null;
+        state.customHud.statsFontName = null;
+        refreshAll();
+      };
+    });
+    el("input-stats-font").onchange = function (e) {
+      var file = e.target.files[0];
+      if (!file || typeof FontFace === "undefined") {
+        showToast("Custom font loading requires a modern browser.");
+        return;
+      }
+      file.arrayBuffer().then(function (buf) {
+        var fam = "FcCustomFont_" + Date.now();
+        var ff = new FontFace(fam, buf);
+        return ff.load().then(function (loaded) {
+          document.fonts.add(loaded);
+          state.customHud.statsFontPreset = "CUSTOM_FILE";
+          state.customHud.statsFontName = file.name;
+          state.customHud.statsFontFamily = fam;
+          refreshAll();
+          showToast("Loaded custom stats font: " + file.name);
+        });
+      }).catch(function () {
+        showToast("Could not decode .ttf/.otf font file.");
+      });
+      e.target.value = "";
+    };
+    el("btn-reset-stats-font").onclick = function () {
+      state.customHud.statsFontPreset = "DEFAULT_MONO";
+      state.customHud.statsFontName = null;
+      state.customHud.statsFontFamily = null;
+      state.customHud.statsFontScale = 1.0;
+      state.customHud.statsFontColor = "#FFFFFF";
+      refreshAll();
+    };
+    el("hud-font-scale").oninput = function (e) {
+      state.customHud.statsFontScale = Number(e.target.value);
+      refreshAll();
+    };
+    el("input-font-color").oninput = function (e) {
+      state.customHud.statsFontColor = e.target.value.toUpperCase();
+      refreshAll();
+    };
+    el("input-font-color-hex").oninput = function (e) {
+      var raw = e.target.value.trim();
+      if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+        state.customHud.statsFontColor = (raw.charAt(0) === "#" ? raw : "#" + raw).toUpperCase();
+        refreshAll();
+      }
+    };
+
+    // v0.10 Health Drain Editor
+    el("chip-drain-enabled").onclick = function () {
+      state.customHud.healthDrain.enabled = !(state.customHud.healthDrain.enabled !== false);
+      refreshAll();
+    };
+    el("chip-opp-drain-enabled").onclick = function () {
+      state.customHud.healthDrain.opponentDrainEnabled = !(state.customHud.healthDrain.opponentDrainEnabled !== false);
+      refreshAll();
+    };
+    document.querySelectorAll("#drain-preset-row .fc-chip").forEach(function (chip) {
+      chip.onclick = function () {
+        var pid = chip.getAttribute("data-drainpreset");
+        if (DRAIN_PRESETS[pid]) {
+          state.customHud.healthDrain = Object.assign({}, DRAIN_PRESETS[pid]);
+          refreshAll();
+          showToast("Applied Health Drain preset: " + chip.textContent);
+        }
+      };
+    });
+    [
+      ["drain-start-hp", "startingHealth"],
+      ["drain-player-gain", "playerGainPerHit"],
+      ["drain-hold-gain", "holdGainBonus"],
+      ["drain-opp-hit", "opponentDrainPerHit"],
+      ["drain-opp-hold", "opponentDrainPerHold"],
+      ["drain-opp-floor", "opponentDrainFloor"],
+      ["drain-miss-penalty", "missPenalty"]
+    ].forEach(function (pair) {
+      el(pair[0]).oninput = function (e) {
+        state.customHud.healthDrain[pair[1]] = Number(e.target.value);
+        refreshAll();
+      };
+    });
+
+    // v0.10 Changelog & Secret Access Code Modals
+    el("btn-open-changelog").onclick = function () { el("modal-changelog").hidden = false; };
+    el("btn-close-changelog").onclick = function () { el("modal-changelog").hidden = true; };
+    el("btn-dismiss-changelog").onclick = function () {
+      try { localStorage.setItem(STORAGE_CHANGELOG_KEY, CHANGELOG_VERSION); } catch (_) {}
+      el("modal-changelog").hidden = true;
+    };
+
+    el("btn-open-account").onclick = function () {
+      refreshAccountModalUi();
+      el("modal-account").hidden = false;
+    };
+    el("btn-close-account").onclick = function () { el("modal-account").hidden = true; };
+    el("btn-copy-code").onclick = function () {
+      if (!state.activeAccessCode) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(state.activeAccessCode);
+      }
+      el("account-status-box").textContent = "Copied access code! Keep it private (DO NOT SHARE).";
+    };
+    el("btn-signup-code").onclick = async function () {
+      var code = generateSecretAccessCode();
+      var hash = await hashAccessCodeHex(code);
+      var accounts = readAccountsMap();
+      accounts[hash] = serializeWorkspaceSnapshot();
+      try {
+        localStorage.setItem(STORAGE_ACCOUNTS_KEY, JSON.stringify(accounts));
+        localStorage.setItem(STORAGE_LAST_CODE_KEY, code);
+      } catch (_) {}
+      state.activeAccessCode = code;
+      refreshAccountModalUi();
+      el("account-status-box").textContent = "Account created & workspace saved under " + code + ". Do NOT share this code!";
+      showToast("Signed up! Save your secret code safely.");
+    };
+    el("btn-save-cloud").onclick = async function () {
+      if (!state.activeAccessCode) return;
+      var hash = await hashAccessCodeHex(state.activeAccessCode);
+      var accounts = readAccountsMap();
+      accounts[hash] = serializeWorkspaceSnapshot();
+      try {
+        localStorage.setItem(STORAGE_ACCOUNTS_KEY, JSON.stringify(accounts));
+      } catch (_) {}
+      el("account-status-box").textContent = "Saved current chart, events, modcharts & HUD under " + state.activeAccessCode + ".";
+      showToast("Saved data for " + state.activeAccessCode);
+    };
+    el("btn-login-code").onclick = async function () {
+      var raw = normalizeAccessCode(el("input-login-code").value);
+      if (raw.replace(/-/g, "").length < 6) {
+        el("account-status-box").textContent = "Enter a valid secret access code (e.g. FC-XXXX-XXXX-XXXX).";
+        return;
+      }
+      var hash = await hashAccessCodeHex(raw);
+      var accounts = readAccountsMap();
+      var saved = accounts[hash];
+      if (!saved) {
+        el("account-status-box").textContent = "No saved workspace found for that code in this browser.";
+        return;
+      }
+      state.activeAccessCode = raw;
+      try { localStorage.setItem(STORAGE_LAST_CODE_KEY, raw); } catch (_) {}
+      await applyWorkspaceSnapshot(saved);
+      refreshAccountModalUi();
+      el("account-status-box").textContent = "Logged in & restored saved data for " + raw + "!";
+      showToast("Restored workspace from " + raw);
+    };
+    el("btn-continue-guest").onclick = function () {
+      state.activeAccessCode = null;
+      try { localStorage.removeItem(STORAGE_LAST_CODE_KEY); } catch (_) {}
+      refreshAccountModalUi();
+      el("modal-account").hidden = true;
+      showToast("Continuing as Guest");
+    };
   }
 
   document.addEventListener("DOMContentLoaded", function () {
     wireUi();
     loadBundle(FC.starterBundles()[0]);
+    try {
+      var lastCode = localStorage.getItem(STORAGE_LAST_CODE_KEY);
+      if (lastCode) state.activeAccessCode = lastCode;
+      refreshAccountModalUi();
+      if (localStorage.getItem(STORAGE_CHANGELOG_KEY) !== CHANGELOG_VERSION) {
+        el("modal-changelog").hidden = false;
+      }
+    } catch (_) {
+      refreshAccountModalUi();
+      el("modal-changelog").hidden = false;
+    }
   });
 })(window.FunkinChart = window.FunkinChart || {});

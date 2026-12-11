@@ -12,12 +12,17 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.graphics.Typeface
 import com.example.data.FnfStarterBundle
 import com.example.data.MultiEngineChartCodec
 import com.example.data.PsychJsonCodec
 import com.example.data.SampleFnfCharts
+import com.example.data.SkinPackStorage
 import com.example.data.VSliceMetadata
+import com.example.data.WorkspaceSnapshot
 import com.example.export.ExportSettings
+import com.example.export.MovAlphaExporter
+import com.example.export.Mp4VideoExporter
 import com.example.export.PngSequenceZipExporter
 import com.example.export.WebmAlphaExporter
 import androidx.compose.ui.graphics.asImageBitmap
@@ -26,6 +31,7 @@ import com.example.model.ChartWorkspaceTab
 import com.example.model.CustomHudConfig
 import com.example.model.CustomNoteskin
 import com.example.model.CustomRatingPopup
+import com.example.model.CustomSkinPack
 import com.example.model.CustomSplash
 import com.example.model.ExportFormat
 import com.example.model.ExportResolution
@@ -39,6 +45,8 @@ import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
 import com.example.model.NoteskinEnginePreset
 import com.example.model.SparrowXmlParser
+import com.example.model.StatsFontPreset
+import java.io.File
 import com.example.ui.components.ExportRangeMode
 import com.example.ui.components.ExportUiState
 import kotlinx.coroutines.CancellationException
@@ -85,6 +93,7 @@ data class EditorUiState(
   val customNoteskin: CustomNoteskin = CustomNoteskin(),
   val customSplash: CustomSplash = CustomSplash(),
   val customHud: CustomHudConfig = CustomHudConfig(),
+  val activeSkinPackId: String? = null,
   val hasVSliceMetadata: Boolean = false,
   val statusMessage: String? = null,
 )
@@ -1256,6 +1265,188 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update { it.copy(customHud = transform(it.customHud)) }
   }
 
+  fun loadStatsFont(uri: Uri) {
+    viewModelScope.launch {
+      val displayName = resolveDisplayName(uri) ?: "custom_stats_font.ttf"
+      val result = withContext(Dispatchers.IO) {
+        runCatching {
+          val ext = if (displayName.lowercase().endsWith(".otf")) "otf" else "ttf"
+          val outFile = File(getApplication<Application>().filesDir, "custom_stats_font.$ext")
+          getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+            outFile.outputStream().use { output -> input.copyTo(output) }
+          } ?: throw IllegalStateException("Could not open selected font file.")
+          val typeface = Typeface.createFromFile(outFile)
+            ?: throw IllegalStateException("Android could not decode font file.")
+          Triple(displayName, outFile.absolutePath, typeface)
+        }
+      }
+      result.fold(
+        onSuccess = { (name, path, tf) ->
+          _uiState.update { state ->
+            state.copy(
+              customHud = state.customHud.copy(
+                statsFontPreset = StatsFontPreset.CUSTOM_FILE,
+                statsFontName = name,
+                statsFontPath = path,
+                customTypeface = tf,
+              ),
+              statusMessage = "Applied stats font: $name",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Invalid font file: ${err.localizedMessage ?: "Unsupported font"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun clearStatsFont() {
+    _uiState.update { state ->
+      state.copy(
+        customHud = state.customHud.copy(
+          statsFontPreset = StatsFontPreset.DEFAULT_MONO,
+          statsFontName = null,
+          statsFontPath = null,
+          customTypeface = null,
+        ),
+        statusMessage = "Reset stats font to FNF Mono",
+      )
+    }
+  }
+
+  fun saveCurrentSkinPack(packName: String, onSaved: (CustomSkinPack) -> Unit) {
+    val state = _uiState.value
+    viewModelScope.launch {
+      val result = withContext(Dispatchers.IO) {
+        runCatching {
+          val packId = SkinPackStorage.sanitizePackId(packName)
+          SkinPackStorage.savePack(
+            context = getApplication(),
+            packId = packId,
+            packName = packName,
+            noteskin = state.customNoteskin,
+            splash = state.customSplash,
+            ratingPopup = state.customHud.customRatingPopup,
+          )
+        }
+      }
+      result.fold(
+        onSuccess = { pack ->
+          _uiState.update {
+            it.copy(
+              activeSkinPackId = pack.id,
+              statusMessage = "Saved Skin Pack: ${pack.name}",
+            )
+          }
+          onSaved(pack)
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to save skin pack: ${err.localizedMessage}")
+          }
+        },
+      )
+    }
+  }
+
+  fun applySkinPack(packId: String) {
+    viewModelScope.launch {
+      val loaded = withContext(Dispatchers.IO) {
+        SkinPackStorage.loadPackAssets(getApplication(), packId)
+      }
+      if (loaded != null) {
+        _uiState.update { state ->
+          state.copy(
+            customNoteskin = loaded.noteskin,
+            customSplash = loaded.splash,
+            customHud = state.customHud.copy(
+              customRatingPopup = loaded.ratingPopup,
+              showRatingPopup = true,
+            ),
+            activeSkinPackId = loaded.pack.id,
+            statusMessage = "Applied Skin Pack: ${loaded.pack.name}",
+          )
+        }
+      } else {
+        _uiState.update {
+          it.copy(statusMessage = "Local assets for this skin pack were not found on this device.")
+        }
+      }
+    }
+  }
+
+  fun deleteSkinPack(packId: String, onDeleted: () -> Unit) {
+    viewModelScope.launch {
+      withContext(Dispatchers.IO) {
+        SkinPackStorage.deleteLocalPack(getApplication(), packId)
+      }
+      _uiState.update { state ->
+        state.copy(
+          activeSkinPackId = if (state.activeSkinPackId == packId) null else state.activeSkinPackId,
+          statusMessage = "Deleted skin pack",
+        )
+      }
+      onDeleted()
+    }
+  }
+
+  fun exportWorkspaceSnapshot(): WorkspaceSnapshot {
+    val state = _uiState.value
+    return WorkspaceSnapshot(
+      chart = state.chart,
+      modchartEvents = state.modchartEvents,
+      customHud = state.customHud,
+    )
+  }
+
+  fun applyWorkspaceSnapshot(snapshot: WorkspaceSnapshot) {
+    pausePlayback()
+    _uiState.update { state ->
+      val preservedHud = snapshot.customHud.copy(
+        oppIconName = state.customHud.oppIconName,
+        oppIconBitmap = state.customHud.oppIconBitmap,
+        oppIconImageBitmap = state.customHud.oppIconImageBitmap,
+        oppWinningIconName = state.customHud.oppWinningIconName,
+        oppWinningIconBitmap = state.customHud.oppWinningIconBitmap,
+        oppWinningIconImageBitmap = state.customHud.oppWinningIconImageBitmap,
+        oppLosingIconName = state.customHud.oppLosingIconName,
+        oppLosingIconBitmap = state.customHud.oppLosingIconBitmap,
+        oppLosingIconImageBitmap = state.customHud.oppLosingIconImageBitmap,
+        oppAltIconName = state.customHud.oppAltIconName,
+        oppAltIconBitmap = state.customHud.oppAltIconBitmap,
+        oppAltIconImageBitmap = state.customHud.oppAltIconImageBitmap,
+        bfIconName = state.customHud.bfIconName,
+        bfIconBitmap = state.customHud.bfIconBitmap,
+        bfIconImageBitmap = state.customHud.bfIconImageBitmap,
+        bfWinningIconName = state.customHud.bfWinningIconName,
+        bfWinningIconBitmap = state.customHud.bfWinningIconBitmap,
+        bfWinningIconImageBitmap = state.customHud.bfWinningIconImageBitmap,
+        bfLosingIconName = state.customHud.bfLosingIconName,
+        bfLosingIconBitmap = state.customHud.bfLosingIconBitmap,
+        bfLosingIconImageBitmap = state.customHud.bfLosingIconImageBitmap,
+        bfAltIconName = state.customHud.bfAltIconName,
+        bfAltIconBitmap = state.customHud.bfAltIconBitmap,
+        bfAltIconImageBitmap = state.customHud.bfAltIconImageBitmap,
+        customRatingPopup = state.customHud.customRatingPopup,
+        customTypeface = state.customHud.customTypeface,
+        statsFontPath = state.customHud.statsFontPath,
+      )
+      state.copy(
+        chart = snapshot.chart,
+        modchartEvents = snapshot.modchartEvents,
+        customHud = preservedHud,
+        selectedSectionIndex = 0,
+        selectedNoteId = null,
+        selectedEventId = snapshot.modchartEvents.firstOrNull()?.id,
+        currentTimeMs = 0.0,
+        statusMessage = "Loaded cloud workspace: ${snapshot.chart.songName}",
+      )
+    }
+  }
+
   private suspend fun decodeArgbBitmap(uri: Uri): Result<Bitmap> = withContext(Dispatchers.IO) {
     runCatching {
       val opts = BitmapFactory.Options().apply {
@@ -1411,6 +1602,96 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
           it.copy(
             exportState = ExportUiState.Error(
               "PNG ZIP export failed: ${t.localizedMessage ?: "Write error"}"
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun exportMovToUri(uri: Uri) {
+    pausePlayback()
+    val state = _uiState.value
+    val settings = buildExportSettings()
+    exportJob?.cancel()
+    exportJob = viewModelScope.launch {
+      _uiState.update { it.copy(exportState = ExportUiState.Exporting(0f, "Starting MOV Alpha render...")) }
+      try {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+          val out = app.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination MOV file.")
+          out.use { stream ->
+            MovAlphaExporter.export(
+              context = app,
+              outputStream = stream,
+              chart = state.chart,
+              events = state.modchartEvents,
+              settings = settings,
+              noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
+              onProgress = { progress, label ->
+                _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
+              },
+            )
+          }
+        }
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Success("Transparent MOV Alpha (RGBA) saved successfully."))
+        }
+      } catch (_: CancellationException) {
+        _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+      } catch (t: Throwable) {
+        _uiState.update {
+          it.copy(
+            exportState = ExportUiState.Error(
+              "MOV export failed: ${t.localizedMessage ?: "Muxer error"}"
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun exportMp4ToUri(uri: Uri) {
+    pausePlayback()
+    val state = _uiState.value
+    val settings = buildExportSettings()
+    exportJob?.cancel()
+    exportJob = viewModelScope.launch {
+      _uiState.update { it.copy(exportState = ExportUiState.Exporting(0f, "Starting MP4 (H.264) render...")) }
+      try {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+          val out = app.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination MP4 file.")
+          out.use { stream ->
+            Mp4VideoExporter.export(
+              context = app,
+              outputStream = stream,
+              chart = state.chart,
+              events = state.modchartEvents,
+              settings = settings,
+              noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
+              onProgress = { progress, label ->
+                _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
+              },
+            )
+          }
+        }
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Success("MP4 (H.264) video saved successfully."))
+        }
+      } catch (_: CancellationException) {
+        _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+      } catch (t: Throwable) {
+        _uiState.update {
+          it.copy(
+            exportState = ExportUiState.Error(
+              "MP4 export failed: ${t.localizedMessage ?: "Encoder error"}"
             )
           )
         }

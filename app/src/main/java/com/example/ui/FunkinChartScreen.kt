@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -56,16 +58,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.ChartWorkspaceTab
+import com.example.model.CustomSkinPack
 import com.example.model.ExportFormat
 import com.example.model.FnfEngineFormat
+import com.example.ui.components.AccountSecretCodeDialog
+import com.example.ui.components.ChangelogV010Dialog
 import com.example.ui.components.ChartGridPanel
 import com.example.ui.components.EventsPanel
 import com.example.ui.components.ExportPanel
@@ -74,6 +82,7 @@ import com.example.ui.components.ModchartPanel
 import com.example.ui.components.NoteskinPanel
 import com.example.ui.components.SectionPanel
 import com.example.ui.components.SongPanel
+import com.example.ui.components.onGoogleSignInClicked
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
 import com.example.ui.theme.FnfCyan
@@ -84,6 +93,8 @@ import com.example.ui.theme.FnfTextMuted
 import com.example.ui.theme.FnfTextPrimary
 import com.example.ui.theme.FnfYellow
 import com.example.viewmodel.ChartEditorViewModel
+import com.example.viewmodel.CloudAccountViewModel
+import com.example.viewmodel.CloudProfileUiState
 import com.example.viewmodel.EditorUiState
 import com.example.viewmodel.HealthIconSlot
 import com.example.viewmodel.RatingPopupSlot
@@ -93,9 +104,18 @@ import kotlin.math.floor
 @Composable
 fun FunkinChartScreen(
   viewModel: ChartEditorViewModel,
+  cloudAccountViewModel: CloudAccountViewModel,
+  onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val accountState by cloudAccountViewModel.uiState.collectAsStateWithLifecycle()
+  val profileState by cloudAccountViewModel.profileState.collectAsStateWithLifecycle()
+  val skinPacks by cloudAccountViewModel.skinPacks.collectAsStateWithLifecycle()
+  val activeProfile = (profileState as? CloudProfileUiState.Ready)?.profile
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
   val snackbarHostState = remember { SnackbarHostState() }
   var pendingZipAfterWebm by remember { mutableStateOf(false) }
   var pendingIconSlot by remember { mutableStateOf(HealthIconSlot.OPP_MAIN) }
@@ -170,6 +190,11 @@ fun FunkinChartScreen(
     onResult = { uri: Uri? -> uri?.let { viewModel.loadScoreDigitPng(it, pendingDigitSlot) } },
   )
 
+  val statsFontLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadStatsFont(it) } },
+  )
+
   val zipCreateLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
     onResult = { uri: Uri? ->
@@ -193,6 +218,22 @@ fun FunkinChartScreen(
       } else {
         pendingZipAfterWebm = false
       }
+    },
+  )
+
+  val movCreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("video/quicktime"),
+    onResult = { uri: Uri? ->
+      pendingZipAfterWebm = false
+      uri?.let { viewModel.exportMovToUri(it) }
+    },
+  )
+
+  val mp4CreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("video/mp4"),
+    onResult = { uri: Uri? ->
+      pendingZipAfterWebm = false
+      uri?.let { viewModel.exportMp4ToUri(it) }
     },
   )
 
@@ -231,6 +272,14 @@ fun FunkinChartScreen(
         pendingZipAfterWebm = false
         webmCreateLauncher.launch("${safeName}_alpha.webm")
       }
+      ExportFormat.MOV_ALPHA -> {
+        pendingZipAfterWebm = false
+        movCreateLauncher.launch("${safeName}_alpha.mov")
+      }
+      ExportFormat.MP4 -> {
+        pendingZipAfterWebm = false
+        mp4CreateLauncher.launch("${safeName}.mp4")
+      }
       ExportFormat.PNG_ZIP -> {
         pendingZipAfterWebm = false
         zipCreateLauncher.launch("${safeName}_frames.zip")
@@ -262,6 +311,10 @@ fun FunkinChartScreen(
         songName = state.chart.songName,
         bpm = state.chart.bpm,
         engineLabel = state.chart.sourceEngine.shortLabel,
+        activeCodeHint = accountState.sessionPlainCode?.let { code -> "CODE: ${code.takeLast(4)}" }
+          ?: activeProfile?.activeCodeHint?.takeIf { it.isNotBlank() },
+        onOpenChangelog = cloudAccountViewModel::openChangelog,
+        onOpenAccount = cloudAccountViewModel::openAccountDialog,
         onImportJson = {
           jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         },
@@ -320,6 +373,7 @@ fun FunkinChartScreen(
             WorkspacePane(
               state = state,
               viewModel = viewModel,
+              skinPacks = skinPacks,
               onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onImportEventsJson = { eventsJsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -341,6 +395,17 @@ fun FunkinChartScreen(
               },
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickStatsFont = { statsFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*")) },
+              onSaveSkinPack = { name ->
+                viewModel.saveCurrentSkinPack(name) { saved ->
+                  cloudAccountViewModel.syncSkinPackMetadata(saved)
+                }
+              },
+              onDeleteSkinPack = { packId ->
+                viewModel.deleteSkinPack(packId) {
+                  cloudAccountViewModel.deleteCloudSkinPack(packId)
+                }
+              },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -402,6 +467,7 @@ fun FunkinChartScreen(
             WorkspacePane(
               state = state,
               viewModel = viewModel,
+              skinPacks = skinPacks,
               onImportAudio = { audioImportLauncher.launch(arrayOf("audio/*")) },
               onImportVSliceMeta = { vsliceMetaImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
               onImportEventsJson = { eventsJsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -423,6 +489,17 @@ fun FunkinChartScreen(
               },
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+              onPickStatsFont = { statsFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*")) },
+              onSaveSkinPack = { name ->
+                viewModel.saveCurrentSkinPack(name) { saved ->
+                  cloudAccountViewModel.syncSkinPackMetadata(saved)
+                }
+              },
+              onDeleteSkinPack = { packId ->
+                viewModel.deleteSkinPack(packId) {
+                  cloudAccountViewModel.deleteCloudSkinPack(packId)
+                }
+              },
               onDownloadVideo = ::launchTransparentDownload,
               onExportJson = {
                 val safe = state.chart.songName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")
@@ -449,6 +526,52 @@ fun FunkinChartScreen(
       }
     }
   }
+
+  if (accountState.showChangelog) {
+    ChangelogV010Dialog(onDismiss = cloudAccountViewModel::dismissChangelog)
+  }
+
+  if (accountState.showAccountDialog) {
+    AccountSecretCodeDialog(
+      accountState = accountState,
+      activeProfile = activeProfile,
+      onSignUpGenerateCode = {
+        cloudAccountViewModel.signUpGenerateNewCode(
+          snapshot = viewModel.exportWorkspaceSnapshot(),
+          activeSkinPackId = state.activeSkinPackId,
+        )
+      },
+      onLoginWithCode = { code ->
+        cloudAccountViewModel.loginWithCode(code) { loaded ->
+          viewModel.applyWorkspaceSnapshot(loaded)
+        }
+      },
+      onSaveNow = {
+        cloudAccountViewModel.saveWorkspaceNow(
+          snapshot = viewModel.exportWorkspaceSnapshot(),
+          activeProfile = activeProfile,
+        )
+      },
+      onContinueAsGuest = cloudAccountViewModel::continueAsGuest,
+      onLinkGoogleCloud = {
+        onGoogleSignInClicked(
+          context = context,
+          credentialManager = credentialManager,
+          onAuthSuccess = {
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+            cloudAccountViewModel.updateAuthUid(uid)
+          },
+          onAuthError = {},
+          scope = scope,
+        )
+      },
+      onDismiss = cloudAccountViewModel::closeAccountDialog,
+      onSignOut = {
+        cloudAccountViewModel.closeAccountDialog()
+        onSignOut()
+      },
+    )
+  }
 }
 
 @Composable
@@ -456,6 +579,9 @@ private fun TopEditorBar(
   songName: String,
   bpm: Float,
   engineLabel: String,
+  activeCodeHint: String?,
+  onOpenChangelog: () -> Unit,
+  onOpenAccount: () -> Unit,
   onImportJson: () -> Unit,
   onOpenExport: () -> Unit,
 ) {
@@ -487,7 +613,27 @@ private fun TopEditorBar(
         )
       }
 
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = onOpenChangelog,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("open_changelog_button"),
+        ) {
+          Icon(Icons.Default.NewReleases, contentDescription = "v0.10 Changelog", tint = FnfYellow, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("v0.10", color = FnfYellow, style = MaterialTheme.typography.labelMedium)
+        }
+        OutlinedButton(
+          onClick = onOpenAccount,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("open_account_code_button"),
+        ) {
+          Icon(Icons.Default.Key, contentDescription = "Account Code Sync", tint = FnfCyan, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text(activeCodeHint ?: "Guest", color = FnfCyan, style = MaterialTheme.typography.labelMedium)
+        }
         OutlinedButton(
           onClick = onImportJson,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("import_psych_json_button"),
@@ -658,6 +804,7 @@ private fun TransportBar(
 private fun WorkspacePane(
   state: EditorUiState,
   viewModel: ChartEditorViewModel,
+  skinPacks: List<CustomSkinPack>,
   onImportAudio: () -> Unit,
   onImportVSliceMeta: () -> Unit,
   onImportEventsJson: () -> Unit,
@@ -670,6 +817,9 @@ private fun WorkspacePane(
   onPickScoreDigit: (Int) -> Unit,
   onPickRatingPng: () -> Unit,
   onPickRatingXml: () -> Unit,
+  onPickStatsFont: () -> Unit,
+  onSaveSkinPack: (String) -> Unit,
+  onDeleteSkinPack: (String) -> Unit,
   onDownloadVideo: () -> Unit,
   onExportJson: () -> Unit,
   onExportEventsJson: () -> Unit,
@@ -760,6 +910,8 @@ private fun WorkspacePane(
         noteskin = state.customNoteskin,
         customSplash = state.customSplash,
         customHud = state.customHud,
+        skinPacks = skinPacks,
+        activeSkinPackId = state.activeSkinPackId,
         onPickSpritesheet = onPickNoteskinPng,
         onPickXml = onPickNoteskinXml,
         onSelectEnginePreset = viewModel::selectNoteskinEnginePreset,
@@ -779,6 +931,11 @@ private fun WorkspacePane(
         onPickRatingXml = onPickRatingXml,
         onToggleRatingPopupEnabled = viewModel::toggleRatingPopupEnabled,
         onClearRatingPopup = viewModel::clearRatingPopup,
+        onPickStatsFont = onPickStatsFont,
+        onClearStatsFont = viewModel::clearStatsFont,
+        onSaveSkinPack = onSaveSkinPack,
+        onApplySkinPack = viewModel::applySkinPack,
+        onDeleteSkinPack = onDeleteSkinPack,
         onUpdateHudConfig = viewModel::updateHudConfig,
         modifier = Modifier.weight(1f),
       )

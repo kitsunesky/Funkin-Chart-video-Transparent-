@@ -240,8 +240,19 @@
     return { active: false, progress: 0, isHolding: false, isHurt: false };
   }
 
-  function evaluateHudStats(allNotes, timeMs) {
-    var hp = 1.0;
+  function evaluateHudStats(allNotes, timeMs, healthDrain) {
+    var drain = healthDrain || {};
+    var drainEnabled = drain.enabled !== false;
+    var oppDrainEnabled = drain.opponentDrainEnabled !== false;
+    var startHp = drain.startingHealth != null ? Number(drain.startingHealth) : 1.0;
+    var playerGain = drain.playerGainPerHit != null ? Number(drain.playerGainPerHit) : 0.045;
+    var holdGainBonus = drain.holdGainBonus != null ? Number(drain.holdGainBonus) : 0.04;
+    var oppDrainHit = drain.opponentDrainPerHit != null ? Number(drain.opponentDrainPerHit) : 0.015;
+    var oppDrainHold = drain.opponentDrainPerHold != null ? Number(drain.opponentDrainPerHold) : 0.008;
+    var oppFloor = Math.max(0.04, Math.min(1.0, drain.opponentDrainFloor != null ? Number(drain.opponentDrainFloor) : 0.30));
+    var missPenalty = drain.missPenalty != null ? Number(drain.missPenalty) : 0.28;
+
+    var hp = Math.max(0.05, Math.min(1.96, startHp));
     var combo = 0;
     var score = 0;
     var misses = 0;
@@ -254,23 +265,27 @@
       var isHurt = String(n.noteType || "").toLowerCase().indexOf("hurt") >= 0;
       if (n.lane >= 4) {
         if (isHurt) {
-          hp = Math.max(0.05, hp - 0.28);
+          if (drainEnabled) hp = Math.max(0.05, hp - missPenalty);
           combo = 0;
           misses += 1;
           score = Math.max(0, score - 150);
           lastHitTime = n.strumTimeMs;
           lastRating = "Miss";
         } else {
-          var holdBonus = n.sustainLengthMs > 10 ? 0.04 * Math.max(0, Math.min(1, (timeMs - n.strumTimeMs) / n.sustainLengthMs)) : 0;
-          hp = Math.min(1.96, hp + 0.045 + holdBonus);
+          if (drainEnabled) {
+            var holdFrac = n.sustainLengthMs > 10 ? Math.max(0, Math.min(1, (timeMs - n.strumTimeMs) / n.sustainLengthMs)) : 0;
+            hp = Math.min(1.96, hp + playerGain + (n.sustainLengthMs > 10 ? holdGainBonus * holdFrac : 0));
+          }
           combo++;
           hitCount++;
           score += 350 + (n.sustainLengthMs > 10 ? 75 : 0);
           lastHitTime = n.strumTimeMs;
           lastRating = "Sick!!";
         }
-      } else if (hp > 0.3) {
-        hp = Math.max(0.3, hp - 0.015);
+      } else if (drainEnabled && oppDrainEnabled && hp > oppFloor) {
+        var oppDrainFrac = n.sustainLengthMs > 10 ? Math.max(0, Math.min(1, (timeMs - n.strumTimeMs) / n.sustainLengthMs)) : 0;
+        var oppTotalDrain = oppDrainHit + (n.sustainLengthMs > 10 ? oppDrainHold * oppDrainFrac : 0);
+        hp = Math.max(oppFloor, hp - oppTotalDrain);
       }
     }
     var acc = hitCount + misses > 0 ? (hitCount / (hitCount + misses)) * 100 : 100;
@@ -453,6 +468,14 @@
     return fallbackHex;
   }
 
+  function resolveStatsFontFamily(customHud) {
+    var hud = customHud || {};
+    if (hud.statsFontFamily) return '"' + String(hud.statsFontFamily).replace(/"/g, "") + '", monospace';
+    if (hud.statsFontPreset === "BOLD_SANS") return "system-ui, -apple-system, Segoe UI, Arial, sans-serif";
+    if (hud.statsFontPreset === "SERIF_CLASSIC") return "Georgia, Times New Roman, serif";
+    return "ui-monospace, SFMono-Regular, Consolas, monospace";
+  }
+
   function renderStageFrame(canvas, opts) {
     var ctx = canvas.getContext("2d", { alpha: true });
     var width = canvas.width;
@@ -495,7 +518,10 @@
 
     var allNotes = chart.allNotesSorted();
     var songEffects = evaluateSongEvents(chart, timeMs);
-    var hudStats = evaluateHudStats(allNotes, timeMs);
+    var hudStats = evaluateHudStats(allNotes, timeMs, customHud.healthDrain);
+    var statsFontFamily = resolveStatsFontFamily(customHud);
+    var statsFontScale = Math.max(0.65, Math.min(1.85, customHud.statsFontScale != null ? Number(customHud.statsFontScale) : 1.0));
+    var statsFontColor = customHud.statsFontColor || "#FFFFFF";
 
     ctx.save();
     ctx.translate(width / 2 + songEffects.shakeX * unitScale, height / 2 + songEffects.shakeY * unitScale);
@@ -771,13 +797,13 @@
         ctx.fillRect(tbX, tbY, tbW, tbH);
         ctx.fillStyle = bfColor;
         ctx.fillRect(tbX, tbY, tbW * frac, tbH);
-        ctx.font = "bold " + Math.round(12 * unitScale) + "px monospace";
+        ctx.font = "bold " + Math.round(12 * unitScale * statsFontScale) + "px " + statsFontFamily;
         ctx.textAlign = "center";
         var remSec = Math.max(0, Math.floor((totalDur - timeMs) / 1000));
         var mStr = String(Math.floor(remSec / 60));
         var sStr = String(remSec % 60).padStart(2, "0");
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillText(chart.songName + " (" + mStr + ":" + sStr + ")", centerX, tbY + (effDownscroll ? -8 * unitScale : tbH + 14 * unitScale));
+        ctx.fillStyle = statsFontColor;
+        ctx.fillText(chart.songName + " (" + mStr + ":" + sStr + ")", centerX, tbY + (effDownscroll ? -8 * unitScale : tbH + 14 * unitScale * Math.max(1, statsFontScale * 0.9)));
         ctx.restore();
       }
 
@@ -902,10 +928,10 @@
         var hudLine = "Score: " + hudStats.score + " | Misses: " + hudStats.misses + " | Rating: " + hudStats.ratingLabel + " (" + hudStats.accuracyPct.toFixed(1) + "%) | Combo: " + hudStats.combo;
         if (customHud.customHudTitle) hudLine += " | " + customHud.customHudTitle;
         ctx.fillStyle = "#000000";
-        ctx.font = "bold " + Math.round(14 * unitScale) + "px monospace";
+        ctx.font = "bold " + Math.round(14 * unitScale * statsFontScale) + "px " + statsFontFamily;
         ctx.textAlign = "center";
         ctx.fillText(hudLine, centerX + 1.5, barY + barH + 25.5 * unitScale);
-        ctx.fillStyle = "#FFFFFF";
+        ctx.fillStyle = statsFontColor;
         ctx.fillText(hudLine, centerX, barY + barH + 24 * unitScale);
       }
       ctx.restore();
@@ -964,11 +990,11 @@
         } else if (hudStats.lastHitAgeMs <= 420) {
           var popFade = Math.max(0, 1 - hudStats.lastHitAgeMs / 420);
           var popY = height * 0.44 - (hudStats.lastHitAgeMs * 0.04) * unitScale;
-          var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : "#00E5FF";
+          var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : (statsFontColor && statsFontColor !== "#FFFFFF" ? statsFontColor : "#00E5FF");
           ctx.save();
           ctx.globalAlpha = popFade;
           ctx.textAlign = "center";
-          ctx.font = "bold " + Math.round(28 * unitScale) + "px monospace";
+          ctx.font = "bold " + Math.round(28 * unitScale * statsFontScale) + "px " + statsFontFamily;
           ctx.fillStyle = "#000000";
           var popText = hudStats.ratingLabel === "Miss" ? "MISS" : hudStats.ratingLabel + " x" + hudStats.combo;
           ctx.fillText(popText, width * 0.56 + 2, popY + 2);
@@ -1069,6 +1095,7 @@
   FC.laneGeometryBlended = laneGeometryBlended;
   FC.computeIconBop = computeIconBop;
   FC.resolveCharacterColorHex = resolveCharacterColorHex;
+  FC.resolveStatsFontFamily = resolveStatsFontFamily;
   FC.renderStageFrame = renderStageFrame;
   FC.renderNoteskinPreview = renderNoteskinPreview;
   FC.renderSplashPreview = renderSplashPreview;

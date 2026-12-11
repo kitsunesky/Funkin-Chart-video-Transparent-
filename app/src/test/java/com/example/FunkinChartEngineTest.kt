@@ -3,15 +3,20 @@ package com.example
 import com.example.data.MultiEngineChartCodec
 import com.example.data.PsychJsonCodec
 import com.example.data.SampleFnfCharts
+import com.example.data.SecretCodeUtil
 import com.example.export.EncodedVp8Frame
+import com.example.export.MovAlphaExporter
 import com.example.export.WebmEbmlMuxer
 import com.example.modchart.ModchartEngine
+import com.example.model.ExportFormat
 import com.example.model.FnfChart
 import com.example.model.FnfDirection
 import com.example.model.FnfEngineFormat
 import com.example.model.FnfNote
 import com.example.model.FnfSection
 import com.example.model.FnfSongEvent
+import com.example.model.HealthDrainConfig
+import com.example.model.HealthDrainPreset
 import com.example.model.ModchartBehavior
 import com.example.model.ModchartEasing
 import com.example.model.ModchartEvent
@@ -756,6 +761,88 @@ class FunkinChartEngineTest {
     """.trimIndent()
     val parsedMissPopup = SparrowXmlParser.parseRatingPopup(missXml).getOrThrow()
     assertEquals("miss0000", parsedMissPopup.frameForRating("Miss", 0.0)?.name)
+  }
+
+  @Test
+  fun `mov alpha muxer writes valid quicktime png atoms and export formats include mp4 and mov`() {
+    val formats = ExportFormat.entries
+    assertTrue(formats.contains(ExportFormat.MP4))
+    assertTrue(formats.contains(ExportFormat.MOV_ALPHA))
+    assertFalse(ExportFormat.MP4.preservesAlpha)
+    assertTrue(ExportFormat.MOV_ALPHA.preservesAlpha)
+
+    // Minimal valid PNG header signature bytes for two test frames
+    val frame1 = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+    val frame2 = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 5, 6, 7, 8, 9)
+
+    val out = ByteArrayOutputStream()
+    MovAlphaExporter.muxPngFramesToMov(
+      frames = listOf(frame1, frame2),
+      width = 1280,
+      height = 720,
+      fps = 30,
+      outputStream = out,
+    )
+    val bytes = out.toByteArray()
+
+    assertTrue(bytes.size > 200)
+    // Starts with ftyp 'qt  '
+    assertTrue(containsSequence(bytes, "ftypqt  ".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(bytes, "mdat".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(bytes, "moov".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(bytes, "png ".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(bytes, frame1))
+    assertTrue(containsSequence(bytes, frame2))
+  }
+
+  @Test
+  fun `health drain editor config supports disabled drain, custom floor, and presets`() {
+    val notes = listOf(
+      FnfNote(strumTimeMs = 500.0, lane = 0),
+      FnfNote(strumTimeMs = 1000.0, lane = 4),
+      FnfNote(strumTimeMs = 1500.0, lane = 5, noteType = "Hurt Note"),
+    )
+
+    val noDrain = StageEvaluator.evaluateHudStats(
+      allNotes = notes,
+      timeMs = 1600.0,
+      healthDrain = HealthDrainConfig.fromPreset(HealthDrainPreset.TRAINING_NO_DRAIN).copy(startingHealth = 1.3f),
+    )
+    assertEquals(1.3f, noDrain.hp, 0.001f)
+    assertEquals(1, noDrain.misses)
+
+    val noOppDrain = StageEvaluator.evaluateHudStats(
+      allNotes = listOf(FnfNote(strumTimeMs = 500.0, lane = 0), FnfNote(strumTimeMs = 800.0, lane = 1)),
+      timeMs = 1000.0,
+      healthDrain = HealthDrainConfig(opponentDrainEnabled = false, startingHealth = 1.0f),
+    )
+    assertEquals(1.0f, noOppDrain.hp, 0.001f)
+
+    val hardDrain = StageEvaluator.evaluateHudStats(
+      allNotes = listOf(FnfNote(strumTimeMs = 400.0, lane = 0), FnfNote(strumTimeMs = 700.0, lane = 1)),
+      timeMs = 900.0,
+      healthDrain = HealthDrainConfig.fromPreset(HealthDrainPreset.HARD_DRAIN),
+    )
+    assertTrue(hardDrain.hp < 0.95f)
+  }
+
+  @Test
+  fun `secret access code util formats validates hashes and masks codes safely`() {
+    val generated = SecretCodeUtil.generateAccessCode()
+    assertTrue(generated.startsWith("FC-"))
+    assertTrue(SecretCodeUtil.isValidCodeFormat(generated))
+
+    val normalized = SecretCodeUtil.normalizeCode("  $generated ")
+    assertEquals(generated, normalized)
+
+    val hash1 = SecretCodeUtil.sha256Hex(generated)
+    val hash2 = SecretCodeUtil.sha256Hex("fc-${generated.removePrefix("FC-").lowercase()}")
+    assertEquals(64, hash1.length)
+    assertEquals(hash1, hash2)
+
+    val hint = SecretCodeUtil.maskHint(generated)
+    assertTrue(hint.startsWith("FC-****-"))
+    assertEquals(generated.takeLast(4), hint.takeLast(4))
   }
 
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {

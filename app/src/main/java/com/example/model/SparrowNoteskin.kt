@@ -1,6 +1,7 @@
 package com.example.model
 
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlin.math.floor
@@ -228,6 +229,92 @@ data class CustomRatingPopup(
   }
 }
 
+enum class HealthDrainPreset(val label: String) {
+  STANDARD("Standard FNF"),
+  HARD_DRAIN("Hard Drain"),
+  FAIR_TRADE("Fair Trade"),
+  TRAINING_NO_DRAIN("No Drain"),
+}
+
+data class HealthDrainConfig(
+  val enabled: Boolean = true,
+  val opponentDrainEnabled: Boolean = true,
+  val playerGainPerHit: Float = 0.045f,
+  val holdGainBonus: Float = 0.04f,
+  val opponentDrainPerHit: Float = 0.015f,
+  val opponentDrainPerHold: Float = 0.008f,
+  val missPenalty: Float = 0.28f,
+  val opponentDrainFloor: Float = 0.30f,
+  val startingHealth: Float = 1.0f,
+) {
+  companion object {
+    fun fromPreset(preset: HealthDrainPreset): HealthDrainConfig =
+      when (preset) {
+        HealthDrainPreset.STANDARD -> HealthDrainConfig()
+        HealthDrainPreset.HARD_DRAIN -> HealthDrainConfig(
+          enabled = true,
+          opponentDrainEnabled = true,
+          playerGainPerHit = 0.032f,
+          holdGainBonus = 0.028f,
+          opponentDrainPerHit = 0.032f,
+          opponentDrainPerHold = 0.018f,
+          missPenalty = 0.38f,
+          opponentDrainFloor = 0.14f,
+          startingHealth = 1.0f,
+        )
+        HealthDrainPreset.FAIR_TRADE -> HealthDrainConfig(
+          enabled = true,
+          opponentDrainEnabled = true,
+          playerGainPerHit = 0.045f,
+          holdGainBonus = 0.04f,
+          opponentDrainPerHit = 0.022f,
+          opponentDrainPerHold = 0.012f,
+          missPenalty = 0.24f,
+          opponentDrainFloor = 0.22f,
+          startingHealth = 1.0f,
+        )
+        HealthDrainPreset.TRAINING_NO_DRAIN -> HealthDrainConfig(
+          enabled = false,
+          opponentDrainEnabled = false,
+          playerGainPerHit = 0.045f,
+          holdGainBonus = 0.04f,
+          opponentDrainPerHit = 0f,
+          opponentDrainPerHold = 0f,
+          missPenalty = 0f,
+          opponentDrainFloor = 1.0f,
+          startingHealth = 1.0f,
+        )
+      }
+  }
+}
+
+enum class StatsFontPreset(val label: String) {
+  DEFAULT_MONO("FNF Mono"),
+  BOLD_SANS("Bold Sans"),
+  SERIF_CLASSIC("Classic Serif"),
+  CUSTOM_FILE("Custom Font"),
+}
+
+data class CustomSkinPack(
+  val id: String,
+  val name: String,
+  val noteskinPreset: NoteskinEnginePreset = NoteskinEnginePreset.AUTO,
+  val includesNoteskin: Boolean = false,
+  val includesSplash: Boolean = false,
+  val includesRatingPopup: Boolean = false,
+  val includesDigits: Boolean = false,
+  val assetSummary: String = "",
+  val isBuiltIn: Boolean = false,
+  val updatedAtLabel: String = "Local",
+)
+
+data class LoadedSkinPackAssets(
+  val pack: CustomSkinPack,
+  val noteskin: CustomNoteskin,
+  val splash: CustomSplash,
+  val ratingPopup: CustomRatingPopup,
+)
+
 data class CustomHudConfig(
   val oppIconName: String? = null,
   val oppIconBitmap: Bitmap? = null,
@@ -267,7 +354,22 @@ data class CustomHudConfig(
   val showRatingPopup: Boolean = true,
   val customHudTitle: String = "",
   val customRatingPopup: CustomRatingPopup = CustomRatingPopup(),
-)
+  val healthDrain: HealthDrainConfig = HealthDrainConfig(),
+  val statsFontPreset: StatsFontPreset = StatsFontPreset.DEFAULT_MONO,
+  val statsFontName: String? = null,
+  val statsFontPath: String? = null,
+  val statsFontScale: Float = 1.0f,
+  val statsFontColorArgb: Int = 0xFFFFFFFF.toInt(),
+  @Transient val customTypeface: Typeface? = null,
+) {
+  fun resolveTypeface(): Typeface =
+    when (statsFontPreset) {
+      StatsFontPreset.DEFAULT_MONO -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+      StatsFontPreset.BOLD_SANS -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+      StatsFontPreset.SERIF_CLASSIC -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+      StatsFontPreset.CUSTOM_FILE -> customTypeface ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+}
 
 object SparrowXmlParser {
 

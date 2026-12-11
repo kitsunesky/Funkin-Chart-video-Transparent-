@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.model.CustomHudConfig
 import com.example.model.CustomNoteskin
+import com.example.model.CustomSkinPack
 import com.example.model.CustomSplash
 import com.example.model.FnfDirection
 import com.example.model.NoteskinEnginePreset
@@ -94,6 +95,8 @@ fun NoteskinPanel(
   noteskin: CustomNoteskin,
   customSplash: CustomSplash,
   customHud: CustomHudConfig,
+  skinPacks: List<CustomSkinPack>,
+  activeSkinPackId: String?,
   onPickSpritesheet: () -> Unit,
   onPickXml: () -> Unit,
   onSelectEnginePreset: (NoteskinEnginePreset) -> Unit,
@@ -113,6 +116,11 @@ fun NoteskinPanel(
   onPickRatingXml: () -> Unit,
   onToggleRatingPopupEnabled: (Boolean) -> Unit,
   onClearRatingPopup: () -> Unit,
+  onPickStatsFont: () -> Unit,
+  onClearStatsFont: () -> Unit,
+  onSaveSkinPack: (String) -> Unit,
+  onApplySkinPack: (String) -> Unit,
+  onDeleteSkinPack: (String) -> Unit,
   onUpdateHudConfig: ((CustomHudConfig) -> CustomHudConfig) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -128,6 +136,13 @@ fun NoteskinPanel(
       .padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    SkinPackCollectionCard(
+      skinPacks = skinPacks,
+      activeSkinPackId = activeSkinPackId,
+      onSaveCurrentPack = onSaveSkinPack,
+      onApplyPack = onApplySkinPack,
+      onDeletePack = onDeleteSkinPack,
+    )
     // 1. Custom Noteskin Section
     Text(
       text = "CUSTOM NOTESKIN (SPRITESHEET + SPARROW XML)",
@@ -581,6 +596,18 @@ fun NoteskinPanel(
         unfocusedLabelColor = FnfTextMuted,
       ),
       modifier = Modifier.fillMaxWidth().testTag("custom_hud_title_input"),
+    )
+
+    CustomStatsFontCard(
+      customHud = customHud,
+      onPickStatsFont = onPickStatsFont,
+      onClearStatsFont = onClearStatsFont,
+      onUpdateHudConfig = onUpdateHudConfig,
+    )
+
+    HealthDrainEditorCard(
+      healthDrain = customHud.healthDrain,
+      onUpdateDrain = { nextDrain -> onUpdateHudConfig { it.copy(healthDrain = nextDrain) } },
     )
 
     ToggleRow(

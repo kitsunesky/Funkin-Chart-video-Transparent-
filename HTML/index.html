@@ -15,6 +15,8 @@
         <div class="fc-subtitle" id="topbar-subtitle">FRESH BEAT | 120 BPM | PSYCH</div>
       </div>
       <div class="fc-topbar-actions">
+        <button type="button" id="btn-open-changelog" class="fc-btn fc-btn-outline" title="View FunkinChart v0.10 Changelog">v0.10</button>
+        <button type="button" id="btn-open-account" class="fc-btn fc-btn-cyan" title="Guest Mode, Sign Up (Random Code), or Log In with Code">Guest</button>
         <label class="fc-btn fc-btn-outline" for="input-import-json" title="Import Chart JSON (Psych, V-Slice, P-Slice, Codename, Kade, Forever, Nightmare)">
           <span>Import .json</span>
         </label>
@@ -364,6 +366,17 @@
           <!-- TAB 3: NOTESKIN -->
           <div id="panel-noteskin" class="fc-panel">
             <div class="fc-card">
+              <div class="fc-card-title">CUSTOM SKIN PACK COLLECTION (NOTESKIN + SPLASH + RATINGS)</div>
+              <p class="fc-muted">Bundle your active noteskin, splashes, rating popups, and 0-9 score digits into named packs, or apply built-in starter packs in one tap.</p>
+              <div class="fc-btn-group">
+                <input type="text" id="input-pack-name" placeholder="New Skin Pack Name (e.g. Week 7 Glow)">
+                <button type="button" id="btn-save-pack" class="fc-btn fc-btn-cyan">Save Pack</button>
+              </div>
+              <div id="skin-pack-status" class="fc-mono-box">2 starter skin packs available.</div>
+              <div id="skin-pack-list" class="fc-list"></div>
+            </div>
+
+            <div class="fc-card">
               <div class="fc-card-title">CUSTOM NOTESKIN (SPRITESHEET PNG + SPARROW XML)</div>
               <p class="fc-muted">Load your NOTE_assets.png spritesheet and Sparrow v2 .xml atlas. Matching frames render on both live preview and transparent exports.</p>
               <div class="fc-btn-row">
@@ -582,6 +595,81 @@
               <div id="rating-status" class="fc-mono-box">Using built-in text rating popups.</div>
               <canvas id="rating-preview-canvas" width="520" height="100" class="fc-skin-preview"></canvas>
             </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">CUSTOM STATS FONT (SCORE, TIME BAR &amp; POPUPS)</div>
+              <p class="fc-muted">Pick a font preset or load a custom .ttf / .otf / .woff font file to style your in-game stats, timer, and rating popups.</p>
+              <div class="fc-chip-row" id="stats-font-preset-row">
+                <button type="button" class="fc-chip fc-chip-active" data-fontpreset="DEFAULT_MONO">FNF Mono</button>
+                <button type="button" class="fc-chip" data-fontpreset="BOLD_SANS">Bold Sans</button>
+                <button type="button" class="fc-chip" data-fontpreset="SERIF_CLASSIC">Classic Serif</button>
+              </div>
+              <div class="fc-btn-row">
+                <label class="fc-btn fc-btn-cyan" for="input-stats-font">Load .ttf / .otf Font</label>
+                <input type="file" id="input-stats-font" accept=".ttf,.otf,.woff,.woff2,font/*" hidden>
+                <button type="button" id="btn-reset-stats-font" class="fc-btn fc-btn-outline">Reset Font</button>
+              </div>
+              <div id="stats-font-status" class="fc-mono-box">Font: FNF Mono | Scale: 100% | Color: #FFFFFF</div>
+              <div class="fc-sliders-grid">
+                <label class="fc-slider-field">
+                  <span>Stats Font Size: <b id="val-font-scale">100%</b></span>
+                  <input type="range" id="hud-font-scale" min="0.65" max="1.85" step="0.05" value="1">
+                </label>
+              </div>
+              <div class="fc-field">
+                <span>Stats Text Color</span>
+                <div class="fc-swatch-row">
+                  <div id="stats-font-swatches" class="fc-swatch-row"></div>
+                  <input type="color" id="input-font-color" value="#FFFFFF">
+                  <input type="text" id="input-font-color-hex" value="#FFFFFF" maxlength="7" style="width:92px;">
+                </div>
+              </div>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">HEALTH DRAIN EDITOR</div>
+              <p class="fc-muted">Customize health gain per hit, opponent hit drain, drain floor, miss penalty, or disable drain completely for training.</p>
+              <div class="fc-chip-row">
+                <button type="button" id="chip-drain-enabled" class="fc-chip fc-chip-active">Health Drain: ON</button>
+                <button type="button" id="chip-opp-drain-enabled" class="fc-chip fc-chip-active">Opponent Drain: ON</button>
+              </div>
+              <div class="fc-chip-row" id="drain-preset-row">
+                <button type="button" class="fc-chip fc-chip-active" data-drainpreset="STANDARD">Standard FNF</button>
+                <button type="button" class="fc-chip" data-drainpreset="HARD_DRAIN">Hard Drain</button>
+                <button type="button" class="fc-chip" data-drainpreset="FAIR_TRADE">Fair Trade</button>
+                <button type="button" class="fc-chip" data-drainpreset="TRAINING_NO_DRAIN">No Drain</button>
+              </div>
+              <div class="fc-sliders-grid">
+                <label class="fc-slider-field">
+                  <span>Starting Health: <b id="val-drain-start">50%</b></span>
+                  <input type="range" id="drain-start-hp" min="0.1" max="1.9" step="0.05" value="1">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Player Gain / Hit: <b id="val-drain-gain">+4.5%</b></span>
+                  <input type="range" id="drain-player-gain" min="0" max="0.25" step="0.005" value="0.045">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Hold Sustain Bonus: <b id="val-drain-hold">+4.0%</b></span>
+                  <input type="range" id="drain-hold-gain" min="0" max="0.2" step="0.005" value="0.04">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Opponent Drain / Hit: <b id="val-drain-opp-hit">-1.5%</b></span>
+                  <input type="range" id="drain-opp-hit" min="0" max="0.2" step="0.005" value="0.015">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Opponent Drain / Hold: <b id="val-drain-opp-hold">-0.8%</b></span>
+                  <input type="range" id="drain-opp-hold" min="0" max="0.15" step="0.004" value="0.008">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Opponent Drain Floor: <b id="val-drain-opp-floor">15% HP</b></span>
+                  <input type="range" id="drain-opp-floor" min="0.05" max="1.0" step="0.05" value="0.3">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Miss / Hurt Penalty: <b id="val-drain-miss">-28%</b></span>
+                  <input type="range" id="drain-miss-penalty" min="0" max="0.7" step="0.02" value="0.28">
+                </label>
+              </div>
+            </div>
           </div>
 
           <!-- TAB 4: SECTION -->
@@ -673,12 +761,15 @@
           <!-- TAB 6: EXPORT -->
           <div id="panel-export" class="fc-panel">
             <div class="fc-card">
-              <div class="fc-card-title">TRANSPARENT VIDEO DOWNLOAD</div>
+              <div class="fc-card-title">VIDEO EXPORT &amp; DOWNLOAD</div>
               <div class="fc-chip-row" id="export-format-chips">
                 <button type="button" class="fc-chip fc-chip-active" data-format="WEBM_ALPHA">WebM Alpha</button>
+                <button type="button" class="fc-chip" data-format="MOV_ALPHA">MOV Alpha</button>
+                <button type="button" class="fc-chip" data-format="MP4">MP4 Video</button>
                 <button type="button" class="fc-chip" data-format="PNG_ZIP">PNG Sequence ZIP</button>
                 <button type="button" class="fc-chip" data-format="BOTH">Both WebM + PNG ZIP</button>
               </div>
+              <div id="export-format-note" class="fc-muted" style="margin-bottom:8px;">VP8 WebM with embedded alpha channel for transparent overlays.</div>
 
               <div class="fc-form-grid">
                 <label class="fc-field">
@@ -716,7 +807,7 @@
               </div>
 
               <div class="fc-btn-row">
-                <button type="button" id="btn-download-video" class="fc-btn fc-btn-magenta fc-btn-lg">Download Transparent Video</button>
+                <button type="button" id="btn-download-video" class="fc-btn fc-btn-magenta fc-btn-lg">Download WebM Alpha</button>
                 <button type="button" id="btn-cancel-export" class="fc-btn fc-btn-danger" hidden>Cancel</button>
               </div>
               <div id="export-progress-box" class="fc-progress-box" hidden>
@@ -739,6 +830,77 @@
         </div>
       </section>
     </main>
+
+    <!-- v0.10 Changelog Modal -->
+    <div id="modal-changelog" class="fc-modal-backdrop" hidden>
+      <div class="fc-modal-card" role="dialog" aria-modal="true" aria-labelledby="changelog-title">
+        <div class="fc-modal-header">
+          <div class="fc-modal-title" id="changelog-title">WHAT'S NEW IN FUNKINCHART v0.10</div>
+          <button type="button" id="btn-close-changelog" class="fc-btn-sm">Close</button>
+        </div>
+        <div class="fc-changelog-list">
+          <div class="fc-changelog-item">
+            <strong>Health Drain Editor</strong>
+            <span>Customize HP gain per hit, sustain gain, opponent hit/hold drain, drain floor, starting HP, or disable drain completely.</span>
+          </div>
+          <div class="fc-changelog-item">
+            <strong>Secret Access Code Sign Up &amp; Save</strong>
+            <span>Create or log in with a private FC-XXXX-XXXX-XXXX access code to save and restore your charts—no email or password needed. Never share your code.</span>
+          </div>
+          <div class="fc-changelog-item">
+            <strong>Custom Stats Font Styling</strong>
+            <span>Pick built-in presets or load a .ttf/.otf font file with custom size scale and text color across Time Bar, Score, and Rating Popups.</span>
+          </div>
+          <div class="fc-changelog-item">
+            <strong>Custom Skin Pack Collection</strong>
+            <span>Save, browse, apply, and delete complete bundles of noteskin, note splash, rating popups, and 0-9 digits in one tap.</span>
+          </div>
+          <div class="fc-changelog-item">
+            <strong>Startup Changelog Notice</strong>
+            <span>Opens automatically on v0.10 launch until dismissed, and stays accessible anytime from the v0.10 button.</span>
+          </div>
+        </div>
+        <div class="fc-btn-row" style="justify-content: flex-end;">
+          <button type="button" id="btn-dismiss-changelog" class="fc-btn fc-btn-magenta">Got It, Don't Show Again</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Secret Access Code Account Modal -->
+    <div id="modal-account" class="fc-modal-backdrop" hidden>
+      <div class="fc-modal-card" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+        <div class="fc-modal-header">
+          <div class="fc-modal-title" id="account-modal-title">SECRET ACCESS CODE ACCOUNT</div>
+          <button type="button" id="btn-close-account" class="fc-btn-sm">Close</button>
+        </div>
+        <div class="fc-modal-warning">
+          <strong>DO NOT SHARE THIS CODE</strong>
+          <span>No email or password is required. Anyone with your secret access code can overwrite or load your saved workspace data. Store it somewhere private.</span>
+        </div>
+        <div class="fc-field">
+          <span>Active Secret Code</span>
+          <div class="fc-code-box">
+            <span id="active-code-display">Not signed in yet</span>
+            <button type="button" id="btn-copy-code" class="fc-btn-sm fc-btn-outline" hidden>Copy</button>
+          </div>
+        </div>
+        <div class="fc-btn-row">
+          <button type="button" id="btn-signup-code" class="fc-btn fc-btn-magenta">Sign Up: Generate Random Code</button>
+          <button type="button" id="btn-save-cloud" class="fc-btn fc-btn-cyan" hidden>Save Current Data Now</button>
+        </div>
+        <div class="fc-card" style="padding:10px;">
+          <div class="fc-card-title">LOG IN WITH CODE (OPTIONAL)</div>
+          <div class="fc-btn-group">
+            <input type="text" id="input-login-code" placeholder="FC-XXXX-XXXX-XXXX">
+            <button type="button" id="btn-login-code" class="fc-btn fc-btn-outline">Log In with Code</button>
+          </div>
+        </div>
+        <div id="account-status-box" class="fc-mono-box">Guest Mode active. Sign up or log in with a code anytime—or keep editing as a guest.</div>
+        <div class="fc-btn-row" style="justify-content: flex-end;">
+          <button type="button" id="btn-continue-guest" class="fc-btn fc-btn-outline">Continue as Guest</button>
+        </div>
+      </div>
+    </div>
 
     <div id="toast-bar" class="fc-toast" hidden></div>
   </div>

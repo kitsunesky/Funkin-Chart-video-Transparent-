@@ -104,13 +104,13 @@ fun ExportPanel(
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Text(
-      text = "TRANSPARENT VIDEO & SCRIPT DOWNLOAD",
+      text = "VIDEO & SCRIPT DOWNLOAD",
       style = MaterialTheme.typography.titleSmall,
       color = FnfCyan,
     )
 
     // Output Format
-    Text("Transparent Output Format", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
+    Text("Video Output Format", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
     Row(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -128,6 +128,17 @@ fun ExportPanel(
         )
       }
     }
+    Text(
+      text = when (format) {
+        ExportFormat.MOV_ALPHA -> "QuickTime .mov (32-bit RGBA PNG) preserves full alpha transparency."
+        ExportFormat.MP4 -> "Standard H.264 .mp4 on solid black (#000000) for universal playback or Screen/Luma blend."
+        ExportFormat.WEBM_ALPHA -> "VP8 WebM with embedded alpha plane for web and mobile overlays."
+        ExportFormat.PNG_ZIP -> "Lossless 32-bit RGBA PNG frame sequence packaged in ZIP."
+        ExportFormat.BOTH -> "Downloads WebM Alpha video followed by lossless PNG sequence ZIP."
+      },
+      style = MaterialTheme.typography.labelSmall,
+      color = FnfTextMuted,
+    )
 
     // Resolution & FPS
     Text("Resolution", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)

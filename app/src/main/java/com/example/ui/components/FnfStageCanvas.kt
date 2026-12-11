@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -118,10 +119,20 @@ fun FnfStageCanvas(
       )
     )
   }
+  val hudTextPaint = remember {
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+      textAlign = android.graphics.Paint.Align.CENTER
+      setShadowLayer(3f, 0f, 1.5f, android.graphics.Color.BLACK)
+    }
+  }
   val allNotes = remember(chart) { chart.allNotesSorted() }
   val scrollTimeline = remember(chart) { ScrollTimeline.fromChart(chart) }
   val songEffects = StageEvaluator.evaluateSongEvents(chart, currentTimeMs)
-  val hudStats = if (showHealthBar) StageEvaluator.evaluateHudStats(allNotes, currentTimeMs) else null
+  val hudStats = if (showHealthBar) {
+    StageEvaluator.evaluateHudStats(allNotes, currentTimeMs, customHud.healthDrain)
+  } else {
+    null
+  }
 
   Box(
     modifier = modifier
@@ -503,7 +514,7 @@ fun FnfStageCanvas(
           val totalMs = chart.totalDurationMs()
           val frac = (currentTimeMs / totalMs).toFloat().coerceIn(0f, 1f)
           val tbW = (w * 0.28f).coerceAtMost(300f * unitScale).coerceAtLeast(120f)
-          val tbH = 10f * unitScale
+          val tbH = 12f * unitScale
           val tbLeft = centerX - tbW / 2f
           val tbY = if (effDownscroll) h - 22f * unitScale else 26f * unitScale
           drawRoundRect(
@@ -517,6 +528,20 @@ fun FnfStageCanvas(
             topLeft = Offset(tbLeft, tbY),
             size = Size((tbW * frac).coerceAtLeast(2f), tbH),
             cornerRadius = CornerRadius(4f * unitScale, 4f * unitScale),
+          )
+          val fontScale = customHud.statsFontScale.coerceIn(0.6f, 1.8f)
+          hudTextPaint.typeface = customHud.resolveTypeface()
+          hudTextPaint.color = customHud.statsFontColorArgb
+          hudTextPaint.alpha = 255
+          hudTextPaint.textSize = (10f * unitScale * fontScale.coerceAtMost(1.3f)).coerceAtLeast(9f)
+          val totSec = (totalMs / 1000.0).toInt().coerceAtLeast(0)
+          val curSec = (currentTimeMs / 1000.0).toInt().coerceAtLeast(0)
+          val tbLabel = "${chart.songName.uppercase()} ${curSec / 60}:${String.format(Locale.US, "%02d", curSec % 60)} / ${totSec / 60}:${String.format(Locale.US, "%02d", totSec % 60)}"
+          drawContext.canvas.nativeCanvas.drawText(
+            tbLabel,
+            centerX,
+            tbY + tbH - 2f * unitScale,
+            hudTextPaint,
           )
         }
 
@@ -601,24 +626,36 @@ fun FnfStageCanvas(
         }
 
         val popup = customHud.customRatingPopup
+        val fontScale = customHud.statsFontScale.coerceIn(0.6f, 1.8f)
+        val statsTypeface = customHud.resolveTypeface()
 
-        // Custom Score PNG Digits Strip (when 0..9 individual score digit PNGs are loaded)
-        if (customHud.showScoreText && popup.enabled && popup.detectedIndividualDigitsCount > 0) {
-          val scoreDigits = hudStats.score.toString()
-          val digitStep = 18f * unitScale
-          val scoreY = if (effDownscroll) barY + barH + 18f * unitScale else barY - 18f * unitScale
-          val scoreStartX = centerX - ((scoreDigits.length - 1) * digitStep) / 2f
-          scoreDigits.forEachIndexed { idx, ch ->
-            val dImg = popup.digitPngImageBitmaps[ch.digitToInt()]
-            if (dImg != null) {
-              drawIndividualSpriteCompose(
-                img = dImg,
-                cx = scoreStartX + idx * digitStep,
-                cy = scoreY,
-                targetHeight = 20f * unitScale,
-                alpha = 0.95f,
-              )
+        // Custom Score PNG Digits Strip OR Custom Stats Font Text Strip
+        if (customHud.showScoreText) {
+          val scoreY = if (effDownscroll) barY + barH + 18f * unitScale else barY - 12f * unitScale
+          if (popup.enabled && popup.detectedIndividualDigitsCount > 0) {
+            val scoreDigits = hudStats.score.toString()
+            val digitStep = 18f * unitScale
+            val scoreStartX = centerX - ((scoreDigits.length - 1) * digitStep) / 2f
+            scoreDigits.forEachIndexed { idx, ch ->
+              val dImg = popup.digitPngImageBitmaps[ch.digitToInt()]
+              if (dImg != null) {
+                drawIndividualSpriteCompose(
+                  img = dImg,
+                  cx = scoreStartX + idx * digitStep,
+                  cy = scoreY,
+                  targetHeight = 20f * unitScale,
+                  alpha = 0.95f,
+                )
+              }
             }
+          } else {
+            val prefix = if (customHud.customHudTitle.isNotBlank()) "${customHud.customHudTitle.trim()} | " else ""
+            hudTextPaint.typeface = statsTypeface
+            hudTextPaint.color = customHud.statsFontColorArgb
+            hudTextPaint.alpha = 255
+            hudTextPaint.textSize = (12.5f * unitScale * fontScale).coerceAtLeast(10f)
+            val statsLine = "${prefix}Score: ${hudStats.score} | Misses: ${hudStats.misses} | ${hudStats.ratingLabel} (${hudStats.accuracyPct.toInt()}%)"
+            drawContext.canvas.nativeCanvas.drawText(statsLine, centerX, scoreY, hudTextPaint)
           }
         }
 
@@ -632,7 +669,7 @@ fun FnfStageCanvas(
           val popCx = w * 0.56f
           val popCy = h * 0.44f + hopY
 
-          val indRatingImg = popup.individualRatingImageBitmap(hudStats.ratingLabel)
+          val indRatingImg = if (popup.enabled) popup.individualRatingImageBitmap(hudStats.ratingLabel) else null
           if (indRatingImg != null) {
             drawIndividualSpriteCompose(
               img = indRatingImg,
@@ -641,7 +678,7 @@ fun FnfStageCanvas(
               targetHeight = 96f * unitScale,
               alpha = popAlpha,
             )
-          } else if (popup.isSheetReady && popup.imageBitmap != null) {
+          } else if (popup.enabled && popup.isSheetReady && popup.imageBitmap != null) {
             val ratingSub = popup.frameForRating(hudStats.ratingLabel, age)
             if (ratingSub != null) {
               drawSparrowSpriteCompose(
@@ -657,6 +694,14 @@ fun FnfStageCanvas(
                 colorFilter = null,
               )
             }
+          } else {
+            hudTextPaint.typeface = statsTypeface
+            hudTextPaint.color = if (hudStats.ratingLabel == "Miss") 0xFFFF2B56.toInt() else customHud.statsFontColorArgb
+            hudTextPaint.alpha = (popAlpha * 255f).roundToInt().coerceIn(0, 255)
+            hudTextPaint.textSize = (22f * unitScale * fontScale).coerceAtLeast(14f)
+            val txt = if (hudStats.ratingLabel == "Miss") "MISS" else "${hudStats.ratingLabel.uppercase()} ${hudStats.combo}x"
+            drawContext.canvas.nativeCanvas.drawText(txt, centerX, h * 0.48f + hopY, hudTextPaint)
+            hudTextPaint.alpha = 255
           }
 
           if (hudStats.combo > 0 && (popup.detectedIndividualDigitsCount > 0 || (popup.isSheetReady && popup.detectedDigitsCount > 0))) {

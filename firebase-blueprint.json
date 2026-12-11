@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "AccountProfile": {
+      "title": "AccountProfile",
+      "description": "Authenticated user's active secret sync code reference and active skin pack preference.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "activeCodeHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the user's private Do-Not-Share access code."
+        },
+        "activeCodeHint": {
+          "type": "string",
+          "description": "Masked short hint of the current access code for display."
+        },
+        "activeSkinPackId": {
+          "type": "string",
+          "description": "Currently selected skin pack identifier."
+        },
+        "dismissedChangelogVersion": {
+          "type": "string",
+          "description": "Version tag dismissed by the user (e.g. 0.10)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "activeCodeHash",
+        "activeCodeHint",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceSave": {
+      "title": "WorkspaceSave",
+      "description": "User-saved FunkinChart project keyed by their private Do-Not-Share access code hash.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "codeHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest matching document ID."
+        },
+        "codeHint": {
+          "type": "string",
+          "description": "Masked code suffix hint."
+        },
+        "songMeta": {
+          "type": "object",
+          "description": "Song title, BPM, speed, characters, engine format, and layout flags."
+        },
+        "sections": {
+          "type": "array",
+          "description": "Chart sections and note maps."
+        },
+        "modchartEvents": {
+          "type": "array",
+          "description": "Modchart keyframes and transforms."
+        },
+        "hudConfig": {
+          "type": "object",
+          "description": "Health bar colors, dimensions, icon bop, stats font, and drain settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "codeHash",
+        "codeHint",
+        "songMeta",
+        "sections",
+        "modchartEvents",
+        "hudConfig",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SkinPackEntry": {
+      "title": "SkinPackEntry",
+      "description": "Metadata for a custom skin pack combining rating popup, splash, and noteskin assets.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "packName": {
+          "type": "string",
+          "description": "Display name of the custom skin pack."
+        },
+        "noteskinPreset": {
+          "type": "string",
+          "description": "Noteskin engine XML matcher preset name."
+        },
+        "includesNoteskin": {
+          "type": "boolean",
+          "description": "Whether this pack includes a custom noteskin."
+        },
+        "includesSplash": {
+          "type": "boolean",
+          "description": "Whether this pack includes a custom splash sheet."
+        },
+        "includesRatingPopup": {
+          "type": "boolean",
+          "description": "Whether this pack includes custom rating popups or digits."
+        },
+        "assetSummary": {
+          "type": "string",
+          "description": "Human-readable summary of included asset filenames."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "packName",
+        "noteskinPreset",
+        "includesNoteskin",
+        "includesSplash",
+        "includesRatingPopup",
+        "assetSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/account/{profileId}": {
+      "schema": { "$ref": "#/entities/AccountProfile" },
+      "description": "Authenticated user account and active access code profile."
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSave" },
+      "description": "Cloud saves for a user's FunkinChart projects keyed by secret code hash."
+    },
+    "/users/{userId}/skinPacks/{packId}": {
+      "schema": { "$ref": "#/entities/SkinPackEntry" },
+      "description": "User's collection of custom skin packs (noteskin, splash, rating popup)."
+    }
+  }
+}

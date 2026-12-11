@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads/writes unless explicitly allowed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]+$');
+    }
+
+    function isValidAccountProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidCodeHash(data.activeCodeHash) &&
+             data.activeCodeHint is string && data.activeCodeHint.size() >= 4 && data.activeCodeHint.size() <= 32 &&
+             (!('activeSkinPackId' in data) || data.activeSkinPackId == null || (data.activeSkinPackId is string && data.activeSkinPackId.size() <= 128)) &&
+             (!('dismissedChangelogVersion' in data) || data.dismissedChangelogVersion == null || (data.dismissedChangelogVersion is string && data.dismissedChangelogVersion.size() <= 32)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkspaceSave(data, userId, workspaceId) {
+      return data.userId is string && data.userId == userId &&
+             isValidCodeHash(data.codeHash) && data.codeHash == workspaceId &&
+             data.codeHint is string && data.codeHint.size() >= 4 && data.codeHint.size() <= 32 &&
+             data.songMeta is map &&
+             data.songMeta.songName is string && data.songMeta.songName.size() >= 1 && data.songMeta.songName.size() <= 120 &&
+             data.sections is list && data.sections.size() <= 200 &&
+             (data.sections.size() == 0 || data.sections[0] is map) &&
+             data.modchartEvents is list && data.modchartEvents.size() <= 300 &&
+             (data.modchartEvents.size() == 0 || data.modchartEvents[0] is map) &&
+             data.hudConfig is map &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSkinPackEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.packName is string && data.packName.size() >= 1 && data.packName.size() <= 80 &&
+             data.noteskinPreset is string && data.noteskinPreset.size() >= 1 && data.noteskinPreset.size() <= 40 &&
+             data.includesNoteskin is bool &&
+             data.includesSplash is bool &&
+             data.includesRatingPopup is bool &&
+             data.assetSummary is string && data.assetSummary.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/account/{profileId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(profileId);
+      allow create: if isOwner(userId) &&
+                       profileId == 'profile' &&
+                       incoming().keys().hasAll(['userId', 'activeCodeHash', 'activeCodeHint', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'activeCodeHash', 'activeCodeHint', 'activeSkinPackId', 'dismissedChangelogVersion', 'createdAt', 'updatedAt']) &&
+                       isValidAccountProfile(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       profileId == 'profile' &&
+                       isValidAccountProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['activeCodeHash', 'activeCodeHint', 'activeSkinPackId', 'dismissedChangelogVersion', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(profileId);
+    }
+
+    match /users/{userId}/workspaces/{workspaceId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidCodeHash(workspaceId);
+      allow create: if isOwner(userId) &&
+                       isValidCodeHash(workspaceId) &&
+                       incoming().keys().hasAll(['userId', 'codeHash', 'codeHint', 'songMeta', 'sections', 'modchartEvents', 'hudConfig', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'codeHash', 'codeHint', 'songMeta', 'sections', 'modchartEvents', 'hudConfig', 'createdAt', 'updatedAt']) &&
+                       isValidWorkspaceSave(incoming(), userId, workspaceId);
+      allow update: if isOwner(userId) &&
+                       isValidCodeHash(workspaceId) &&
+                       isValidWorkspaceSave(incoming(), userId, workspaceId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().codeHash == existing().codeHash &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['codeHint', 'songMeta', 'sections', 'modchartEvents', 'hudConfig', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidCodeHash(workspaceId);
+    }
+
+    match /users/{userId}/skinPacks/{packId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(packId);
+      allow create: if isOwner(userId) &&
+                       isValidId(packId) &&
+                       incoming().keys().hasAll(['userId', 'packName', 'noteskinPreset', 'includesNoteskin', 'includesSplash', 'includesRatingPopup', 'assetSummary', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'packName', 'noteskinPreset', 'includesNoteskin', 'includesSplash', 'includesRatingPopup', 'assetSummary', 'createdAt', 'updatedAt']) &&
+                       isValidSkinPackEntry(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(packId) &&
+                       isValidSkinPackEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['packName', 'noteskinPreset', 'includesNoteskin', 'includesSplash', 'includesRatingPopup', 'assetSummary', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(packId);
+    }
+  }
+}

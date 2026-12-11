@@ -3,6 +3,7 @@ package com.example.render
 import com.example.model.CustomHudConfig
 import com.example.model.FnfChart
 import com.example.model.FnfNote
+import com.example.model.HealthDrainConfig
 import com.example.model.IconBopStyle
 import com.example.model.NoteTypeOption
 import kotlin.math.PI
@@ -260,14 +261,19 @@ object StageEvaluator {
   fun evaluateHudStats(
     allNotes: List<FnfNote>,
     timeMs: Double,
+    healthDrain: HealthDrainConfig = HealthDrainConfig(),
   ): HudStats {
-    var hp = 1.0f
+    val startHp = healthDrain.startingHealth.coerceIn(0.05f, 1.96f)
+    var hp = startHp
     var combo = 0
     var hits = 0
     var score = 0
     var misses = 0
     var lastHitAge = 9999.0
     var lastRating = "Ready"
+    val drainActive = healthDrain.enabled
+    val oppDrainActive = drainActive && healthDrain.opponentDrainEnabled
+    val floorHp = healthDrain.opponentDrainFloor.coerceIn(0.05f, 1.96f)
 
     for (note in allNotes) {
       if (note.strumTimeMs > timeMs) break
@@ -275,30 +281,51 @@ object StageEvaluator {
       if (note.lane >= 4) {
         lastHitAge = minOf(lastHitAge, (timeMs - note.strumTimeMs).coerceAtLeast(0.0))
         if (isHurt) {
-          hp = (hp - 0.28f).coerceAtLeast(0.05f)
+          if (drainActive) {
+            hp = (hp - healthDrain.missPenalty.coerceIn(0f, 1.8f)).coerceAtLeast(0.05f)
+          }
           combo = 0
           misses++
           score = (score - 100).coerceAtLeast(0)
           lastRating = "Miss"
         } else {
-          val holdBonus = if (note.sustainLengthMs > 10.0) {
-            val heldFrac = ((timeMs - note.strumTimeMs) / note.sustainLengthMs).coerceIn(0.0, 1.0).toFloat()
-            score += (heldFrac * 150f).toInt()
-            0.04f * heldFrac
+          val heldFrac = if (note.sustainLengthMs > 10.0) {
+            ((timeMs - note.strumTimeMs) / note.sustainLengthMs).coerceIn(0.0, 1.0).toFloat()
           } else {
             0f
           }
-          hp = (hp + 0.045f + holdBonus).coerceAtMost(1.96f)
+          if (note.sustainLengthMs > 10.0) {
+            score += (heldFrac * 150f).toInt()
+          }
+          if (drainActive) {
+            val holdBonus = if (note.sustainLengthMs > 10.0) {
+              healthDrain.holdGainBonus.coerceIn(0f, 0.5f) * heldFrac
+            } else {
+              0f
+            }
+            val gain = healthDrain.playerGainPerHit.coerceIn(0f, 0.8f) + holdBonus
+            hp = (hp + gain).coerceAtMost(1.96f)
+          }
           combo++
           hits++
           score += 350
           lastRating = "Sick!!"
         }
-      } else {
-        if (hp > 0.3f) {
-          hp = (hp - 0.015f).coerceAtLeast(0.3f)
+      } else if (oppDrainActive && !isHurt) {
+        val holdFrac = if (note.sustainLengthMs > 10.0) {
+          ((timeMs - note.strumTimeMs) / note.sustainLengthMs).coerceIn(0.0, 1.0).toFloat()
+        } else {
+          0f
+        }
+        val oppDrain = healthDrain.opponentDrainPerHit.coerceIn(0f, 0.5f) +
+          (if (note.sustainLengthMs > 10.0) healthDrain.opponentDrainPerHold.coerceIn(0f, 0.5f) * holdFrac else 0f)
+        if (oppDrain > 0f && hp > floorHp) {
+          hp = (hp - oppDrain).coerceAtLeast(floorHp)
         }
       }
+    }
+    if (!drainActive) {
+      hp = startHp
     }
     val totalJudged = hits + misses
     val acc = if (totalJudged == 0) 100f else (hits.toFloat() / totalJudged.toFloat()) * 100f

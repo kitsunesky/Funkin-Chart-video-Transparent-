@@ -342,10 +342,12 @@ data class LaneTransform(
   val strumsVisible: Boolean = true,
 )
 
-enum class ExportFormat(val label: String) {
-  WEBM_ALPHA("WebM Alpha"),
-  PNG_ZIP("PNG Sequence ZIP"),
-  BOTH("Both WebM + PNG ZIP"),
+enum class ExportFormat(val label: String, val preservesAlpha: Boolean = true) {
+  WEBM_ALPHA("WebM Alpha", true),
+  MOV_ALPHA("MOV Alpha", true),
+  MP4("MP4 (H.264)", false),
+  PNG_ZIP("PNG Sequence ZIP", true),
+  BOTH("Both WebM + PNG ZIP", true),
 }
 
 enum class ExportResolution(val label: String, val width: Int, val height: Int) {
