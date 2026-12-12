@@ -68,10 +68,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.graphics.Color
 import com.example.model.ChartWorkspaceTab
 import com.example.model.CustomSkinPack
 import com.example.model.ExportFormat
 import com.example.model.FnfEngineFormat
+import com.example.model.Mp4BackgroundMode
 import com.example.ui.components.AccountSecretCodeDialog
 import com.example.ui.components.ChangelogV010Dialog
 import com.example.ui.components.ChartGridPanel
@@ -82,6 +84,7 @@ import com.example.ui.components.ModchartPanel
 import com.example.ui.components.NoteskinPanel
 import com.example.ui.components.SectionPanel
 import com.example.ui.components.SongPanel
+import com.example.ui.components.WindowsPanel
 import com.example.ui.components.onGoogleSignInClicked
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
@@ -195,6 +198,11 @@ fun FunkinChartScreen(
     onResult = { uri: Uri? -> uri?.let { viewModel.loadStatsFont(it) } },
   )
 
+  val wallpaperImageLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+    onResult = { uri: Uri? -> uri?.let { viewModel.loadWallpaperImage(it) } },
+  )
+
   val zipCreateLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
     onResult = { uri: Uri? ->
@@ -237,6 +245,22 @@ fun FunkinChartScreen(
     },
   )
 
+  val gifCreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("image/gif"),
+    onResult = { uri: Uri? ->
+      pendingZipAfterWebm = false
+      uri?.let { viewModel.exportGifToUri(it) }
+    },
+  )
+
+  val webpCreateLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("image/webp"),
+    onResult = { uri: Uri? ->
+      pendingZipAfterWebm = false
+      uri?.let { viewModel.exportWebpToUri(it) }
+    },
+  )
+
   val jsonExportLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/json"),
     onResult = { uri: Uri? -> uri?.let { viewModel.exportPsychJsonToUri(it) } },
@@ -275,6 +299,14 @@ fun FunkinChartScreen(
       ExportFormat.MOV_ALPHA -> {
         pendingZipAfterWebm = false
         movCreateLauncher.launch("${safeName}_alpha.mov")
+      }
+      ExportFormat.GIF_ALPHA -> {
+        pendingZipAfterWebm = false
+        gifCreateLauncher.launch("${safeName}_alpha.gif")
+      }
+      ExportFormat.WEBP_ALPHA -> {
+        pendingZipAfterWebm = false
+        webpCreateLauncher.launch("${safeName}_alpha.webp")
       }
       ExportFormat.MP4 -> {
         pendingZipAfterWebm = false
@@ -341,6 +373,14 @@ fun FunkinChartScreen(
                 .fillMaxHeight(),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+              val mp4PreviewBg = if (state.exportFormat == ExportFormat.MP4) {
+                Color(
+                  if (state.mp4BackgroundMode == Mp4BackgroundMode.CUSTOM) state.mp4CustomColorArgb
+                  else state.mp4BackgroundMode.defaultArgb
+                )
+              } else {
+                null
+              }
               FnfStageCanvas(
                 chart = state.chart,
                 events = state.modchartEvents,
@@ -355,6 +395,8 @@ fun FunkinChartScreen(
                 noteskin = state.customNoteskin,
                 customSplash = state.customSplash,
                 customHud = state.customHud,
+                windowConfig = state.windowConfig,
+                mp4BackgroundPreviewColor = mp4PreviewBg,
                 modifier = Modifier.weight(1f),
               )
               TransportBar(
@@ -396,6 +438,7 @@ fun FunkinChartScreen(
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onPickStatsFont = { statsFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*")) },
+              onPickWallpaperImage = { wallpaperImageLauncher.launch(arrayOf("image/*")) },
               onSaveSkinPack = { name ->
                 viewModel.saveCurrentSkinPack(name) { saved ->
                   cloudAccountViewModel.syncSkinPackMetadata(saved)
@@ -433,6 +476,14 @@ fun FunkinChartScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            val mp4PreviewBgPhone = if (state.exportFormat == ExportFormat.MP4) {
+              Color(
+                if (state.mp4BackgroundMode == Mp4BackgroundMode.CUSTOM) state.mp4CustomColorArgb
+                else state.mp4BackgroundMode.defaultArgb
+              )
+            } else {
+              null
+            }
             FnfStageCanvas(
               chart = state.chart,
               events = state.modchartEvents,
@@ -447,6 +498,8 @@ fun FunkinChartScreen(
               noteskin = state.customNoteskin,
               customSplash = state.customSplash,
               customHud = state.customHud,
+              windowConfig = state.windowConfig,
+              mp4BackgroundPreviewColor = mp4PreviewBgPhone,
               modifier = Modifier
                 .fillMaxWidth()
                 .height(210.dp),
@@ -490,6 +543,7 @@ fun FunkinChartScreen(
               onPickRatingPng = { ratingPngLauncher.launch(arrayOf("image/png", "image/*")) },
               onPickRatingXml = { ratingXmlLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
               onPickStatsFont = { statsFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*")) },
+              onPickWallpaperImage = { wallpaperImageLauncher.launch(arrayOf("image/*")) },
               onSaveSkinPack = { name ->
                 viewModel.saveCurrentSkinPack(name) { saved ->
                   cloudAccountViewModel.syncSkinPackMetadata(saved)
@@ -818,6 +872,7 @@ private fun WorkspacePane(
   onPickRatingPng: () -> Unit,
   onPickRatingXml: () -> Unit,
   onPickStatsFont: () -> Unit,
+  onPickWallpaperImage: () -> Unit,
   onSaveSkinPack: (String) -> Unit,
   onDeleteSkinPack: (String) -> Unit,
   onDownloadVideo: () -> Unit,
@@ -890,6 +945,17 @@ private fun WorkspacePane(
         onAddPreset = viewModel::addModchartPreset,
         onUpdateEvent = viewModel::updateModchartEvent,
         onDeleteEvent = viewModel::deleteModchartEvent,
+        modifier = Modifier.weight(1f),
+      )
+
+      ChartWorkspaceTab.WINDOWS -> WindowsPanel(
+        windowConfig = state.windowConfig,
+        currentStep = floor(state.chart.timeToStep(state.currentTimeMs)).toInt().coerceAtLeast(0),
+        onUpdateWindow = viewModel::updateWindowConfig,
+        onPickWallpaperImage = onPickWallpaperImage,
+        onClearWallpaperImage = viewModel::clearWallpaperImage,
+        onResetWindow = viewModel::resetWindowConfig,
+        onAddWindowEventPreset = viewModel::addSongEventPreset,
         modifier = Modifier.weight(1f),
       )
 
@@ -977,6 +1043,8 @@ private fun WorkspacePane(
         fps = state.exportFps,
         rangeMode = state.exportRangeMode,
         targetEngine = state.exportTargetEngine,
+        mp4BackgroundMode = state.mp4BackgroundMode,
+        mp4CustomColorArgb = state.mp4CustomColorArgb,
         showOpponent = state.showOpponent,
         showPlayer = state.showPlayer,
         downscroll = state.downscroll,
@@ -989,6 +1057,8 @@ private fun WorkspacePane(
         onSelectFps = viewModel::selectExportFps,
         onSelectRangeMode = viewModel::selectExportRangeMode,
         onSelectTargetEngine = viewModel::selectExportTargetEngine,
+        onSelectMp4BackgroundMode = viewModel::selectMp4BackgroundMode,
+        onUpdateMp4CustomColor = viewModel::updateMp4CustomColor,
         onToggleOpponent = viewModel::toggleShowOpponent,
         onTogglePlayer = viewModel::toggleShowPlayer,
         onToggleDownscroll = viewModel::toggleDownscroll,

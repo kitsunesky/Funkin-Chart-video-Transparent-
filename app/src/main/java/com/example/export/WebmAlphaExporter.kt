@@ -160,6 +160,7 @@ object WebmAlphaExporter {
           noteskin = noteskin,
           customSplash = customSplash,
           customHud = customHud,
+          windowConfig = settings.windowConfig,
         )
         extractYuvFromBitmap(
           bitmap = bmp,

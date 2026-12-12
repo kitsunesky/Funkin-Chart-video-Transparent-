@@ -362,7 +362,8 @@
       showPlayer: opts.showPlayer,
       noteskin: opts.noteskin,
       customSplash: opts.customSplash,
-      customHud: opts.customHud
+      customHud: opts.customHud,
+      windowConfig: opts.windowConfig || null
     };
   }
 
@@ -456,6 +457,7 @@
       });
 
       recorder.start(200);
+      var mp4Bg = opts.mp4BgColor || "#000000";
       for (var i = 0; i < totalFrames; i++) {
         if (opts.signal && opts.signal.cancelled) {
           recorder.stop();
@@ -463,7 +465,7 @@
         }
         var t = opts.startMs + i * frameStepMs;
         FC.renderStageFrame(stageCanvas, renderOptsForTime(opts, t));
-        outCtx.fillStyle = "#000000";
+        outCtx.fillStyle = mp4Bg;
         outCtx.fillRect(0, 0, opts.width, opts.height);
         outCtx.drawImage(stageCanvas, 0, 0);
         if (opts.onProgress) opts.onProgress(i + 1, totalFrames, "Encoding MP4 (H.264) frame " + (i + 1) + "/" + totalFrames);
@@ -477,11 +479,12 @@
 
     // Pure-JS MP4 container fallback when browser MediaRecorder lacks video/mp4
     var jpegFrames = [];
+    var mp4FallbackBg = opts.mp4BgColor || "#000000";
     for (var j = 0; j < totalFrames; j++) {
       if (opts.signal && opts.signal.cancelled) throw new Error("Export cancelled");
       var tj = opts.startMs + j * frameStepMs;
       FC.renderStageFrame(stageCanvas, renderOptsForTime(opts, tj));
-      outCtx.fillStyle = "#000000";
+      outCtx.fillStyle = mp4FallbackBg;
       outCtx.fillRect(0, 0, opts.width, opts.height);
       outCtx.drawImage(stageCanvas, 0, 0);
       var jpegBytes = await canvasToBlobBytes(outCanvas, "image/jpeg", 0.92);
@@ -551,12 +554,289 @@
     triggerDownload(webmBlob, opts.filename, "video/webm");
   }
 
+  // --- Pure-JS Animated GIF89a with Alpha Transparency ---
+  function buildGifPalette() {
+    var gct = new Uint8Array(256 * 3);
+    var idx = 0;
+    for (var r = 0; r < 6; r++) {
+      for (var g = 0; g < 7; g++) {
+        for (var b = 0; b < 6; b++) {
+          gct[idx * 3] = Math.round((r * 255) / 5);
+          gct[idx * 3 + 1] = Math.round((g * 255) / 6);
+          gct[idx * 3 + 2] = Math.round((b * 255) / 5);
+          idx++;
+        }
+      }
+    }
+    return gct; // indices 252..255 stay 0; 255 is transparent index
+  }
+
+  function quantizeRgbaToGifIndices(rgba) {
+    var count = rgba.length >>> 2;
+    var out = new Uint8Array(count);
+    for (var i = 0; i < count; i++) {
+      var off = i * 4;
+      if (rgba[off + 3] < 96) {
+        out[i] = 255;
+      } else {
+        var ri = Math.round((rgba[off] * 5) / 255);
+        var gi = Math.round((rgba[off + 1] * 6) / 255);
+        var bi = Math.round((rgba[off + 2] * 5) / 255);
+        out[i] = ri * 42 + gi * 6 + bi;
+      }
+    }
+    return out;
+  }
+
+  function lzwCompressGifIndices(indices, minCodeSize) {
+    var clearCode = 1 << minCodeSize;
+    var eoiCode = clearCode + 1;
+    var outBytes = [];
+    var bitBuf = 0;
+    var bitCount = 0;
+
+    function writeBits(code, width) {
+      bitBuf |= code << bitCount;
+      bitCount += width;
+      while (bitCount >= 8) {
+        outBytes.push(bitBuf & 0xff);
+        bitBuf >>>= 8;
+        bitCount -= 8;
+      }
+    }
+
+    var table = new Int32Array(4096 * 256);
+    function resetDict() {
+      table.fill(-1);
+    }
+
+    var codeWidth = minCodeSize + 1;
+    var nextCode = eoiCode + 1;
+    resetDict();
+    writeBits(clearCode, codeWidth);
+
+    if (indices.length > 0) {
+      var prefix = indices[0];
+      for (var i = 1; i < indices.length; i++) {
+        var ch = indices[i];
+        var key = prefix * 256 + ch;
+        var found = table[key];
+        if (found >= 0) {
+          prefix = found;
+        } else {
+          writeBits(prefix, codeWidth);
+          if (nextCode < 4096) {
+            table[key] = nextCode++;
+            if (nextCode > (1 << codeWidth) && codeWidth < 12) {
+              codeWidth++;
+            }
+          } else {
+            writeBits(clearCode, codeWidth);
+            resetDict();
+            codeWidth = minCodeSize + 1;
+            nextCode = eoiCode + 1;
+          }
+          prefix = ch;
+        }
+      }
+      writeBits(prefix, codeWidth);
+    }
+    writeBits(eoiCode, codeWidth);
+    if (bitCount > 0) outBytes.push(bitBuf & 0xff);
+
+    // Pack into GIF sub-blocks (max 255 bytes each) + terminator 0x00
+    var blocks = [new Uint8Array([minCodeSize])];
+    for (var pos = 0; pos < outBytes.length; pos += 255) {
+      var len = Math.min(255, outBytes.length - pos);
+      var sub = new Uint8Array(len + 1);
+      sub[0] = len;
+      for (var k = 0; k < len; k++) sub[k + 1] = outBytes[pos + k];
+      blocks.push(sub);
+    }
+    blocks.push(new Uint8Array([0x00]));
+    return concatUint8(blocks);
+  }
+
+  function u16le(v) {
+    var b = new Uint8Array(2);
+    new DataView(b.buffer).setUint16(0, v & 0xffff, true);
+    return b;
+  }
+
+  function u24le(v) {
+    return new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff]);
+  }
+
+  function u32le(v) {
+    var b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v >>> 0, true);
+    return b;
+  }
+
+  function buildAnimatedGifBytes(rgbaFrames, width, height, fps) {
+    var gct = buildGifPalette();
+    var delayCs = Math.max(2, Math.round(100 / Math.max(1, fps)));
+    var parts = [
+      asciiBytes("GIF89a"),
+      u16le(width),
+      u16le(height),
+      new Uint8Array([0xf7, 255, 0]), // GCT present=1, 8-bit color res, 256 colors (2^8)
+      gct,
+      // NETSCAPE2.0 infinite loop extension
+      new Uint8Array([0x21, 0xff, 0x0b]),
+      asciiBytes("NETSCAPE2.0"),
+      new Uint8Array([0x03, 0x01, 0x00, 0x00, 0x00])
+    ];
+
+    for (var i = 0; i < rgbaFrames.length; i++) {
+      // GCE: disposal=2 (restore bg = 0x08), transparent flag=1 (0x01) -> 0x09
+      var gce = concatUint8([
+        new Uint8Array([0x21, 0xf9, 0x04, 0x09]),
+        u16le(delayCs),
+        new Uint8Array([255, 0x00])
+      ]);
+      var imgDesc = concatUint8([
+        new Uint8Array([0x2c]),
+        u16le(0), u16le(0), u16le(width), u16le(height),
+        new Uint8Array([0x00])
+      ]);
+      var indices = quantizeRgbaToGifIndices(rgbaFrames[i]);
+      var lzwData = lzwCompressGifIndices(indices, 8);
+      parts.push(gce, imgDesc, lzwData);
+    }
+
+    parts.push(new Uint8Array([0x3b]));
+    return concatUint8(parts);
+  }
+
+  async function exportGifAlpha(opts) {
+    var canvas = document.createElement("canvas");
+    canvas.width = opts.width;
+    canvas.height = opts.height;
+    var ctx = canvas.getContext("2d", { alpha: true });
+
+    var frameStepMs = 1000 / opts.fps;
+    var totalFrames = Math.max(1, Math.ceil((opts.endMs - opts.startMs) / frameStepMs));
+    var rgbaFrames = [];
+
+    for (var i = 0; i < totalFrames; i++) {
+      if (opts.signal && opts.signal.cancelled) throw new Error("Export cancelled");
+      var t = opts.startMs + i * frameStepMs;
+      FC.renderStageFrame(canvas, renderOptsForTime(opts, t));
+      var imgData = ctx.getImageData(0, 0, opts.width, opts.height);
+      rgbaFrames.push(new Uint8ClampedArray(imgData.data));
+      if (opts.onProgress) opts.onProgress(i + 1, totalFrames, "Encoding GIF Alpha frame " + (i + 1) + "/" + totalFrames);
+    }
+
+    var gifBytes = buildAnimatedGifBytes(rgbaFrames, opts.width, opts.height, opts.fps);
+    var gifBlob = new Blob([gifBytes], { type: "image/gif" });
+    triggerDownload(gifBlob, opts.filename, "image/gif");
+  }
+
+  // --- Pure-JS Animated WebP with Alpha Transparency ---
+  function extractWebpPayloadChunks(webpBytes) {
+    if (webpBytes.length < 12) return null;
+    if (String.fromCharCode(webpBytes[0], webpBytes[1], webpBytes[2], webpBytes[3]) !== "RIFF" ||
+        String.fromCharCode(webpBytes[8], webpBytes[9], webpBytes[10], webpBytes[11]) !== "WEBP") {
+      return null;
+    }
+    var out = [];
+    var dv = new DataView(webpBytes.buffer, webpBytes.byteOffset, webpBytes.byteLength);
+    var pos = 12;
+    while (pos + 8 <= webpBytes.length) {
+      var id = String.fromCharCode(webpBytes[pos], webpBytes[pos + 1], webpBytes[pos + 2], webpBytes[pos + 3]);
+      var sz = dv.getUint32(pos + 4, true);
+      var totalChunk = 8 + sz + (sz & 1);
+      if (pos + 8 + sz > webpBytes.length) break;
+      if (id === "ALPH" || id === "VP8 " || id === "VP8L") {
+        var sliceEnd = Math.min(webpBytes.length, pos + totalChunk);
+        var chunk = webpBytes.slice(pos, sliceEnd);
+        if ((sz & 1) === 1 && chunk.length === 8 + sz) {
+          chunk = concatUint8([chunk, new Uint8Array([0])]);
+        }
+        out.push(chunk);
+      }
+      pos += totalChunk;
+    }
+    return out.length ? concatUint8(out) : null;
+  }
+
+  function muxAnimatedWebpBytes(singleFrameWebpList, width, height, fps) {
+    var durMs = Math.max(10, Math.round(1000 / Math.max(1, fps)));
+    var chunks = [];
+
+    // VP8X chunk: alpha (0x10) | animation (0x02) = 0x12
+    var vp8xPayload = concatUint8([
+      new Uint8Array([0x12, 0x00, 0x00, 0x00]),
+      u24le(width - 1),
+      u24le(height - 1)
+    ]);
+    chunks.push(asciiBytes("VP8X"), u32le(vp8xPayload.length), vp8xPayload);
+
+    // ANIM chunk: bg color = 0 (transparent), loopCount = 0 (infinite)
+    var animPayload = concatUint8([u32le(0), u16le(0)]);
+    chunks.push(asciiBytes("ANIM"), u32le(animPayload.length), animPayload);
+
+    for (var i = 0; i < singleFrameWebpList.length; i++) {
+      var frameBitstream = extractWebpPayloadChunks(singleFrameWebpList[i]);
+      if (!frameBitstream) continue;
+      var anmfHeader = concatUint8([
+        u24le(0), u24le(0),
+        u24le(width - 1),
+        u24le(height - 1),
+        u24le(durMs),
+        new Uint8Array([0x03]) // do-not-blend (bit1=1) + dispose-to-bg (bit0=1)
+      ]);
+      var anmfBody = concatUint8([anmfHeader, frameBitstream]);
+      chunks.push(asciiBytes("ANMF"), u32le(anmfBody.length), anmfBody);
+      if ((anmfBody.length & 1) === 1) chunks.push(new Uint8Array([0]));
+    }
+
+    var bodyBytes = concatUint8(chunks);
+    return concatUint8([
+      asciiBytes("RIFF"),
+      u32le(4 + bodyBytes.length),
+      asciiBytes("WEBP"),
+      bodyBytes
+    ]);
+  }
+
+  async function exportWebpAlpha(opts) {
+    var canvas = document.createElement("canvas");
+    canvas.width = opts.width;
+    canvas.height = opts.height;
+
+    var frameStepMs = 1000 / opts.fps;
+    var totalFrames = Math.max(1, Math.ceil((opts.endMs - opts.startMs) / frameStepMs));
+    var webpFrames = [];
+
+    for (var i = 0; i < totalFrames; i++) {
+      if (opts.signal && opts.signal.cancelled) throw new Error("Export cancelled");
+      var t = opts.startMs + i * frameStepMs;
+      FC.renderStageFrame(canvas, renderOptsForTime(opts, t));
+      var wBytes = await canvasToBlobBytes(canvas, "image/webp", 0.92);
+      if (i === 0 && !extractWebpPayloadChunks(wBytes)) {
+        throw new Error("This browser does not support WebP canvas encoding. Use GIF Alpha, MOV Alpha, or WebM Alpha.");
+      }
+      webpFrames.push(wBytes);
+      if (opts.onProgress) opts.onProgress(i + 1, totalFrames, "Encoding WebP Alpha frame " + (i + 1) + "/" + totalFrames);
+    }
+
+    var muxed = muxAnimatedWebpBytes(webpFrames, opts.width, opts.height, opts.fps);
+    var webpBlob = new Blob([muxed], { type: "image/webp" });
+    triggerDownload(webpBlob, opts.filename, "image/webp");
+  }
+
   FC.buildZipBlob = buildZipBlob;
   FC.buildPngMovBytes = buildPngMovBytes;
   FC.buildMjpegMp4Bytes = buildMjpegMp4Bytes;
+  FC.buildAnimatedGifBytes = buildAnimatedGifBytes;
+  FC.muxAnimatedWebpBytes = muxAnimatedWebpBytes;
   FC.triggerDownload = triggerDownload;
   FC.exportPngSequenceZip = exportPngSequenceZip;
   FC.exportMovAlpha = exportMovAlpha;
+  FC.exportGifAlpha = exportGifAlpha;
+  FC.exportWebpAlpha = exportWebpAlpha;
   FC.exportMp4Video = exportMp4Video;
   FC.exportWebmAlpha = exportWebmAlpha;
 })(window.FunkinChart = window.FunkinChart || {});

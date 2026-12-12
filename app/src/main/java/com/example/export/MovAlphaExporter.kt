@@ -76,6 +76,7 @@ object MovAlphaExporter {
             noteskin = noteskin,
             customSplash = customSplash,
             customHud = customHud,
+            windowConfig = settings.windowConfig,
           )
           pngBuffer.reset()
           bmp.compress(Bitmap.CompressFormat.PNG, 100, pngBuffer)

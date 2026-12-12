@@ -5,8 +5,11 @@ import com.example.data.PsychJsonCodec
 import com.example.data.SampleFnfCharts
 import com.example.data.SecretCodeUtil
 import com.example.export.EncodedVp8Frame
+import com.example.export.GifAlphaExporter
 import com.example.export.MovAlphaExporter
+import com.example.export.Mp4VideoExporter
 import com.example.export.WebmEbmlMuxer
+import com.example.export.WebpAlphaExporter
 import com.example.modchart.ModchartEngine
 import com.example.model.ExportFormat
 import com.example.model.FnfChart
@@ -21,12 +24,17 @@ import com.example.model.ModchartBehavior
 import com.example.model.ModchartEasing
 import com.example.model.ModchartEvent
 import com.example.model.ModchartTarget
+import com.example.model.Mp4BackgroundMode
 import com.example.model.NoteskinEnginePreset
+import com.example.model.RatingComboAnimStyle
 import com.example.model.SparrowXmlParser
+import com.example.model.WallpaperPreset
+import com.example.model.WindowConfig
 import com.example.render.ScrollTimeline
 import com.example.render.StageEvaluator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -483,7 +491,7 @@ class FunkinChartEngineTest {
 
     val zoomFx = StageEvaluator.evaluateSongEvents(chart, timeMs = 1050.0)
     assertTrue(zoomFx.camZoom > 1.0f)
-    assertTrue(zoomFx.bannerText?.contains("ADD CAMERA ZOOM") == true)
+    assertNull(zoomFx.bannerText)
 
     val flashFx = StageEvaluator.evaluateSongEvents(chart, timeMs = 2040.0)
     assertTrue(flashFx.flashAlpha > 0.5f)
@@ -843,6 +851,175 @@ class FunkinChartEngineTest {
     val hint = SecretCodeUtil.maskHint(generated)
     assertTrue(hint.startsWith("FC-****-"))
     assertEquals(generated.takeLast(4), hint.takeLast(4))
+
+    // 3-day random access code cooldown validation
+    assertEquals(259_200_000L, SecretCodeUtil.CODE_GEN_COOLDOWN_MS)
+    assertEquals(0L, SecretCodeUtil.remainingCooldownMs(lastGeneratedAtMs = 0L, nowMs = 1_000_000L))
+    val now = 1_700_000_000_000L
+    val oneDayMs = 86_400_000L
+    val remainingAfterOneDay = SecretCodeUtil.remainingCooldownMs(now - oneDayMs, now)
+    assertEquals(2L * oneDayMs, remainingAfterOneDay)
+    assertTrue(SecretCodeUtil.formatCooldown(remainingAfterOneDay).startsWith("2d "))
+    assertEquals(0L, SecretCodeUtil.remainingCooldownMs(now - SecretCodeUtil.CODE_GEN_COOLDOWN_MS, now))
+    assertEquals("Ready", SecretCodeUtil.formatCooldown(0L))
+  }
+
+  @Test
+  fun `gif alpha, webp alpha, and mp4 colored background encoders produce valid containers and yuv chroma`() {
+    assertTrue(ExportFormat.GIF_ALPHA.preservesAlpha)
+    assertTrue(ExportFormat.WEBP_ALPHA.preservesAlpha)
+    assertFalse(ExportFormat.MP4.preservesAlpha)
+
+    // 1. GIF89a transparent exporter
+    val width = 4
+    val height = 4
+    val frame1 = IntArray(width * height) { i ->
+      if (i % 2 == 0) 0x00000000 else 0xFFFF0000.toInt()
+    }
+    val frame2 = IntArray(width * height) { i ->
+      if (i % 2 == 1) 0x00000000 else 0xFF00FF00.toInt()
+    }
+    val gifOut = ByteArrayOutputStream()
+    GifAlphaExporter.encodeRgbaFramesToGif(listOf(frame1, frame2), width, height, fps = 30, outputStream = gifOut)
+    val gifBytes = gifOut.toByteArray()
+    assertTrue(gifBytes.size > 800)
+    assertEquals("GIF89a", String(gifBytes, 0, 6, Charsets.US_ASCII))
+    assertTrue(containsSequence(gifBytes, "NETSCAPE2.0".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(gifBytes, byteArrayOf(0x21, 0xF9.toByte(), 0x04, 0x09)))
+    assertEquals(0x3B.toByte(), gifBytes.last())
+
+    // 2. Animated WebP transparent muxer
+    val fakeChunk = byteArrayOf(
+      'V'.code.toByte(), 'P'.code.toByte(), '8'.code.toByte(), 'L'.code.toByte(),
+      0x04, 0x00, 0x00, 0x00,
+      0x2F, 0x00, 0x00, 0x00,
+    )
+    val webpOut = ByteArrayOutputStream()
+    WebpAlphaExporter.muxWebpChunksToAnimatedWebp(
+      framePayloads = listOf(fakeChunk, fakeChunk),
+      width = 16,
+      height = 16,
+      frameDurationMs = 33,
+      outputStream = webpOut,
+    )
+    val webpBytes = webpOut.toByteArray()
+    assertEquals("RIFF", String(webpBytes, 0, 4, Charsets.US_ASCII))
+    assertEquals("WEBP", String(webpBytes, 8, 4, Charsets.US_ASCII))
+    assertTrue(containsSequence(webpBytes, "VP8X".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(webpBytes, "ANIM".toByteArray(Charsets.US_ASCII)))
+    assertTrue(containsSequence(webpBytes, "ANMF".toByteArray(Charsets.US_ASCII)))
+
+    // 3. MP4 green screen / blue screen / custom color YUV compositing
+    val pixels = intArrayOf(
+      0x00000000, // transparent pixel -> picks screen color
+      0xFFFFFFFF.toInt(), // opaque white pixel -> stays white
+      0x00000000,
+      0x00000000,
+    )
+    val yGreen = ByteArray(4)
+    val uGreen = ByteArray(1)
+    val vGreen = ByteArray(1)
+    Mp4VideoExporter.extractColoredBackgroundYuv(
+      argbPixels = pixels,
+      width = 2,
+      height = 2,
+      backgroundArgb = Mp4BackgroundMode.GREEN_SCREEN.defaultArgb,
+      yOut = yGreen,
+      uOut = uGreen,
+      vOut = vGreen,
+    )
+    val greenLuma = yGreen[0].toInt() and 0xFF
+    val whiteLuma = yGreen[1].toInt() and 0xFF
+    assertTrue(greenLuma in 120..160) // ~145 for pure #00FF00
+    assertTrue(whiteLuma > 220) // ~235 for white
+    assertTrue((uGreen[0].toInt() and 0xFF) < 100) // low U for pure green
+    assertTrue((vGreen[0].toInt() and 0xFF) < 100) // low V for pure green
+
+    val yBlue = ByteArray(4)
+    val uBlue = ByteArray(1)
+    val vBlue = ByteArray(1)
+    Mp4VideoExporter.extractColoredBackgroundYuv(
+      argbPixels = pixels,
+      width = 2,
+      height = 2,
+      backgroundArgb = Mp4BackgroundMode.BLUE_SCREEN.defaultArgb,
+      yOut = yBlue,
+      uOut = uBlue,
+      vOut = vBlue,
+    )
+    assertTrue((uBlue[0].toInt() and 0xFF) > 200) // high U (~240) for pure blue #0000FF
+  }
+
+  @Test
+  fun `window events, window modchart presets, and 12 rating combo animation styles evaluate accurately`() {
+    val chart = FnfChart(
+      songName = "WindowTest",
+      bpm = 120f,
+      speed = 2.5f,
+      sections = listOf(FnfSection(index = 0, bpm = 120f, mustHitSection = true, notes = emptyList())),
+      events = listOf(
+        FnfSongEvent(timeMs = 1000.0, eventName = "Move Window", value1 = "0.25, -0.10", value2 = "1.0, linear"),
+        FnfSongEvent(timeMs = 1000.0, eventName = "Resize Window", value1 = "0.50, 0.40", value2 = "1.0, linear"),
+      ),
+    )
+    val windowCfg = WindowConfig(
+      enabled = true,
+      baseX = 0f,
+      baseY = 0f,
+      baseWidthScale = 0.8f,
+      baseHeightScale = 0.8f,
+      wallpaperPreset = WallpaperPreset.MIDNIGHT_NEON,
+    )
+
+    val beforeEv = StageEvaluator.evaluateWindowState(
+      timeMs = 500.0,
+      currentStep = 4.0,
+      chart = chart,
+      modchartEvents = emptyList(),
+      windowConfig = windowCfg,
+    )
+    assertTrue(beforeEv.enabled)
+    assertEquals(0f, beforeEv.offsetX, 0.001f)
+    assertEquals(0.8f, beforeEv.widthScale, 0.001f)
+
+    val midEv = StageEvaluator.evaluateWindowState(
+      timeMs = 1500.0,
+      currentStep = 12.0,
+      chart = chart,
+      modchartEvents = emptyList(),
+      windowConfig = windowCfg,
+    )
+    assertEquals(0.125f, midEv.offsetX, 0.01f)
+    assertEquals(-0.05f, midEv.offsetY, 0.01f)
+    assertEquals(0.65f, midEv.widthScale, 0.01f)
+    assertEquals(0.60f, midEv.heightScale, 0.01f)
+
+    val winMod = ModchartEngine.createPresetEvent("Window Squeeze Resize", startStep = 0f).copy(
+      easing = ModchartEasing.LINEAR,
+    )
+    val midStep = ((winMod.startStep + winMod.endStep) / 2f).toDouble()
+    val modAtMid = ModchartEngine.evaluateWindowTransform(currentStep = midStep, events = listOf(winMod))
+    assertTrue(modAtMid.widthScale > 1.15f && modAtMid.heightScale < 0.8f)
+
+    val spinShrink = ModchartEngine.createPresetEvent("Window Spin Shrink", startStep = 0f)
+    val modAtEnd = ModchartEngine.evaluateWindowTransform(currentStep = spinShrink.endStep.toDouble(), events = listOf(spinShrink))
+    assertEquals(0.55f, modAtEnd.widthScale, 0.02f)
+    assertEquals(360f, modAtEnd.angleDeg, 0.1f)
+
+    val orbitMod = ModchartEngine.createPresetEvent("Window Orbit", startStep = 0f)
+    assertTrue(orbitMod.affectWindow)
+
+    // Verify all 12 rating/combo animation styles evaluate cleanly with non-zero motion mid-animation
+    assertEquals(12, RatingComboAnimStyle.entries.size)
+    for (style in RatingComboAnimStyle.entries) {
+      val pose0 = StageEvaluator.evaluateRatingComboMotion(style, ageMs = 20.0, unitScale = 1f, digitIndex = 0)
+      val poseMid = StageEvaluator.evaluateRatingComboMotion(style, ageMs = 180.0, unitScale = 1f, digitIndex = 1)
+      val poseLate = StageEvaluator.evaluateRatingComboMotion(style, ageMs = 520.0, unitScale = 1f, digitIndex = 2)
+      assertTrue(pose0.alpha in 0f..1f)
+      assertTrue(poseMid.alpha in 0f..1f)
+      assertTrue(poseLate.alpha <= 0.25f)
+      assertTrue(poseLate.alpha < poseMid.alpha)
+    }
   }
 
   private fun containsSequence(haystack: ByteArray, needle: ByteArray): Boolean {

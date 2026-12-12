@@ -129,12 +129,14 @@ object Mp4VideoExporter {
           noteskin = noteskin,
           customSplash = customSplash,
           customHud = customHud,
+          windowConfig = settings.windowConfig,
         )
-        extractOpaqueBlackYuv(
-          bitmap = bmp,
+        bmp.getPixels(argbPixels, 0, width, 0, 0, width, height)
+        extractColoredBackgroundYuv(
+          argbPixels = argbPixels,
           width = width,
           height = height,
-          argbPixels = argbPixels,
+          backgroundArgb = settings.mp4BackgroundArgb,
           yOut = yPlane,
           uOut = uPlane,
           vOut = vPlane,
@@ -204,26 +206,29 @@ object Mp4VideoExporter {
   private fun startMsForFrame(startMs: Double, frameIdx: Int, fps: Int): Double =
     startMs + (frameIdx * 1000.0 / fps)
 
-  private fun extractOpaqueBlackYuv(
-    bitmap: Bitmap,
+  internal fun extractColoredBackgroundYuv(
+    argbPixels: IntArray,
     width: Int,
     height: Int,
-    argbPixels: IntArray,
+    backgroundArgb: Int,
     yOut: ByteArray,
     uOut: ByteArray,
     vOut: ByteArray,
   ) {
-    bitmap.getPixels(argbPixels, 0, width, 0, 0, width, height)
+    val bgR = (backgroundArgb ushr 16) and 0xFF
+    val bgG = (backgroundArgb ushr 8) and 0xFF
+    val bgB = backgroundArgb and 0xFF
     var uvIdx = 0
     for (row in 0 until height) {
       val rowOffset = row * width
       for (col in 0 until width) {
-        // Android ARGB_8888 bitmap pixels are already premultiplied over transparent black (0,0,0),
-        // so reading RGB channels directly cleanly composites transparent areas onto #000000.
+        // Bitmap.getPixels returns premultiplied ARGB_8888, so S_out = S_premul + Bg * (1 - A).
         val px = argbPixels[rowOffset + col]
-        val r = (px ushr 16) and 0xFF
-        val g = (px ushr 8) and 0xFF
-        val b = px and 0xFF
+        val a = (px ushr 24) and 0xFF
+        val invA = 255 - a
+        val r = (((px ushr 16) and 0xFF) + (bgR * invA + 127) / 255).coerceIn(0, 255)
+        val g = (((px ushr 8) and 0xFF) + (bgG * invA + 127) / 255).coerceIn(0, 255)
+        val b = ((px and 0xFF) + (bgB * invA + 127) / 255).coerceIn(0, 255)
 
         val yVal = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
         yOut[rowOffset + col] = yVal.coerceIn(0, 255).toByte()

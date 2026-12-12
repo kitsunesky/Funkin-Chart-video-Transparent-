@@ -278,6 +278,93 @@
     };
   }
 
+  function evaluateWindowTransform(currentStep, events) {
+    var kfX = 0;
+    var kfY = 0;
+    var kfW = 1;
+    var kfH = 1;
+    var kfAngle = 0;
+    var kfAlpha = 1;
+
+    var winEvents = (events || []).filter(function (e) { return Boolean(e.affectWindow); });
+    var kfChain = winEvents
+      .filter(function (e) { return e.behavior === "KEYFRAME_EASE" || e.behavior === "STEP_INSTANT"; })
+      .sort(function (a, b) { return a.startStep - b.startStep; });
+
+    for (var ki = 0; ki < kfChain.length; ki++) {
+      var kf = kfChain[ki];
+      if (currentStep < kf.startStep) break;
+      var tX = kf.winOffsetX || 0;
+      var tY = kf.winOffsetY || 0;
+      var tW = kf.winWidthScale != null ? kf.winWidthScale : 1;
+      var tH = kf.winHeightScale != null ? kf.winHeightScale : 1;
+      var tAng = kf.winAngleDeg || 0;
+      var tAlp = clamp01(kf.winAlpha != null ? kf.winAlpha : 1);
+      var span = Math.max(0.01, (kf.endStep || (kf.startStep + 4)) - kf.startStep);
+      if (kf.behavior === "STEP_INSTANT" || currentStep >= kf.endStep) {
+        kfX = tX; kfY = tY; kfW = tW; kfH = tH; kfAngle = tAng; kfAlpha = tAlp;
+      } else {
+        var eT = applyEasing(kf.easing, clamp01((currentStep - kf.startStep) / span));
+        kfX = lerp(kfX, tX, eT);
+        kfY = lerp(kfY, tY, eT);
+        kfW = lerp(kfW, tW, eT);
+        kfH = lerp(kfH, tH, eT);
+        kfAngle = lerp(kfAngle, tAng, eT);
+        kfAlpha = lerp(kfAlpha, tAlp, eT);
+      }
+    }
+
+    var addX = 0;
+    var addY = 0;
+    var multW = 1;
+    var multH = 1;
+    var addAngle = 0;
+    var multAlpha = 1;
+
+    for (var i = 0; i < winEvents.length; i++) {
+      var ev = winEvents[i];
+      if (ev.behavior === "KEYFRAME_EASE" || ev.behavior === "STEP_INSTANT") continue;
+      var spanE = Math.max(0.25, ev.endStep - ev.startStep);
+      var w = 0;
+      if (ev.behavior === "TWEEN_HOLD") {
+        if (currentStep < ev.startStep) w = 0;
+        else if (currentStep >= ev.endStep) w = 1;
+        else w = applyEasing(ev.easing, (currentStep - ev.startStep) / spanE);
+      } else if (ev.behavior === "ACTIVE_WINDOW") {
+        if (currentStep >= ev.startStep && currentStep <= ev.endStep) {
+          var lT = clamp01((currentStep - ev.startStep) / spanE);
+          if (lT < 0.15) w = applyEasing(ev.easing, lT / 0.15);
+          else if (lT > 0.85) w = applyEasing(ev.easing, (1 - lT) / 0.15);
+          else w = 1;
+        }
+      } else if (ev.behavior === "PING_PONG") {
+        if (currentStep >= ev.startStep && currentStep <= ev.endStep) {
+          var half = spanE / 2;
+          var dist = currentStep - ev.startStep;
+          w = dist <= half
+            ? applyEasing(ev.easing, dist / half)
+            : applyEasing(ev.easing, 1 - (dist - half) / half);
+        }
+      }
+      if (w <= 0.0001) continue;
+      addX += (ev.winOffsetX || 0) * w;
+      addY += (ev.winOffsetY || 0) * w;
+      multW *= 1 + ((ev.winWidthScale != null ? ev.winWidthScale : 1) - 1) * w;
+      multH *= 1 + ((ev.winHeightScale != null ? ev.winHeightScale : 1) - 1) * w;
+      addAngle += (ev.winAngleDeg || 0) * w;
+      multAlpha *= 1 + ((ev.winAlpha != null ? ev.winAlpha : 1) - 1) * w;
+    }
+
+    return {
+      offsetX: kfX + addX,
+      offsetY: kfY + addY,
+      widthScale: Math.max(0.15, Math.min(2.2, kfW * multW)),
+      heightScale: Math.max(0.15, Math.min(2.2, kfH * multH)),
+      angleDeg: kfAngle + addAngle,
+      alpha: clamp01(kfAlpha * multAlpha)
+    };
+  }
+
   var MOD_PRESETS = [
     "Keyframe Slide",
     "Reset All",
@@ -305,7 +392,13 @@
     "360 Spin Drop",
     "Beat Bounce",
     "Ghost Fade",
-    "Bounce Shift"
+    "Bounce Shift",
+    "Window Orbit",
+    "Window Squeeze Resize",
+    "Window Shake Pop",
+    "Window Spin Shrink",
+    "Window Corner Minimize",
+    "Window Center Reset"
   ];
 
   function createPresetEvent(presetName, startStep) {
@@ -334,7 +427,14 @@
       alpha: 1,
       noteAlpha: 1,
       notesVisible: true,
-      strumsVisible: true
+      strumsVisible: true,
+      affectWindow: false,
+      winOffsetX: 0,
+      winOffsetY: 0,
+      winWidthScale: 1,
+      winHeightScale: 1,
+      winAngleDeg: 0,
+      winAlpha: 1
     };
     switch (presetName) {
       case "Mutual Mirror Squeeze":
@@ -540,6 +640,66 @@
         base.behavior = "TWEEN_HOLD";
         base.offsetX = -48;
         break;
+      case "Window Orbit":
+        base.endStep = safeStart + 16;
+        base.easing = "SINE_IN_OUT";
+        base.behavior = "PING_PONG";
+        base.affectWindow = true;
+        base.winOffsetX = 140;
+        base.winOffsetY = -55;
+        base.winAngleDeg = 8;
+        break;
+      case "Window Squeeze Resize":
+        base.endStep = safeStart + 12;
+        base.easing = "ELASTIC_OUT";
+        base.behavior = "PING_PONG";
+        base.affectWindow = true;
+        base.winWidthScale = 0.68;
+        base.winHeightScale = 1.15;
+        break;
+      case "Window Shake Pop":
+        base.endStep = safeStart + 8;
+        base.easing = "BOUNCE_OUT";
+        base.behavior = "PING_PONG";
+        base.affectWindow = true;
+        base.winOffsetX = -60;
+        base.winOffsetY = 36;
+        base.winWidthScale = 1.12;
+        base.winHeightScale = 0.92;
+        base.winAngleDeg = -6;
+        break;
+      case "Window Spin Shrink":
+        base.endStep = safeStart + 16;
+        base.easing = "BACK_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.affectWindow = true;
+        base.winWidthScale = 0.64;
+        base.winHeightScale = 0.64;
+        base.winAngleDeg = 360;
+        break;
+      case "Window Corner Minimize":
+        base.endStep = safeStart + 12;
+        base.easing = "CUBIC_IN_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.affectWindow = true;
+        base.winOffsetX = 240;
+        base.winOffsetY = 140;
+        base.winWidthScale = 0.45;
+        base.winHeightScale = 0.45;
+        base.winAlpha = 0.85;
+        break;
+      case "Window Center Reset":
+        base.endStep = safeStart + 8;
+        base.easing = "QUAD_OUT";
+        base.behavior = "KEYFRAME_EASE";
+        base.affectWindow = true;
+        base.winOffsetX = 0;
+        base.winOffsetY = 0;
+        base.winWidthScale = 1;
+        base.winHeightScale = 1;
+        base.winAngleDeg = 0;
+        base.winAlpha = 1;
+        break;
     }
     return base;
   }
@@ -550,5 +710,6 @@
   FC.effectiveLanesForEvent = effectiveLanesForEvent;
   FC.evaluateLaneTransform = evaluateLaneTransform;
   FC.evaluateLayoutState = evaluateLayoutState;
+  FC.evaluateWindowTransform = evaluateWindowTransform;
   FC.createPresetEvent = createPresetEvent;
 })(window.FunkinChart = window.FunkinChart || {});

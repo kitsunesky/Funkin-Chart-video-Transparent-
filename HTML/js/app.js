@@ -22,13 +22,31 @@
     { eventName: "Screen Shake", defaultVal1: "0.02", defaultVal2: "0.35" },
     { eventName: "Change Character", defaultVal1: "bf", defaultVal2: "bf-car" },
     { eventName: "Change Icon", defaultVal1: "opp", defaultVal2: "pico" },
+    { eventName: "Move Window", defaultVal1: "0.28,0.34", defaultVal2: "0.45,sine" },
+    { eventName: "Resize Window", defaultVal1: "0.58,0.58", defaultVal2: "0.45,back" },
     { eventName: "Set GF Speed", defaultVal1: "2", defaultVal2: "" }
+  ];
+  var RATING_COMBO_ANIMS = [
+    { id: "CLASSIC_HOP", label: "Classic Hop" },
+    { id: "ELASTIC_POP", label: "Elastic Pop" },
+    { id: "SWIRL_SPIRAL", label: "Swirl Spiral" },
+    { id: "SHAKE_SLAM", label: "Shake Slam" },
+    { id: "FLOAT_DRIFT", label: "Float Drift" },
+    { id: "ZOOM_SNAP", label: "Zoom Snap" },
+    { id: "WAVE_CASCADE", label: "Wave Cascade" },
+    { id: "FLIP_SPIN", label: "Flip Spin" },
+    { id: "GRAVITY_ARC", label: "Gravity Arc" },
+    { id: "GLITCH_JITTER", label: "Glitch Jitter" },
+    { id: "SLIDE_LEFT", label: "Slide Left" },
+    { id: "BOUNCE_DROP", label: "Bounce Drop" }
   ];
   var CHANGELOG_VERSION = "0.10";
   var STORAGE_CHANGELOG_KEY = "fc_v010_changelog_dismissed";
   var STORAGE_PACKS_KEY = "fc_v010_skin_packs";
   var STORAGE_ACCOUNTS_KEY = "fc_v010_accounts";
   var STORAGE_LAST_CODE_KEY = "fc_v010_last_code";
+  var STORAGE_CODE_GEN_TS_KEY = "fc_v010_last_code_gen_ms";
+  var CODE_GEN_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
   var STATS_FONT_COLORS = ["#FFFFFF", "#00E5FF", "#FF2A7A", "#FFE600", "#12FA05", "#AF66CE"];
   var DRAIN_PRESETS = {
     STANDARD: {
@@ -147,8 +165,34 @@
       statsFontName: null,
       statsFontFamily: null,
       statsFontScale: 1.0,
-      statsFontColor: "#FFFFFF"
+      statsFontColor: "#FFFFFF",
+      ratingComboAnim: "CLASSIC_HOP"
     },
+    windowConfig: {
+      enabled: false,
+      title: "FunkinChart Window",
+      normX: 0.5,
+      normY: 0.5,
+      widthScale: 0.82,
+      heightScale: 0.82,
+      cornerRadiusPx: 18,
+      angleDeg: 0,
+      alpha: 1.0,
+      backdropAlpha: 0.78,
+      showTitleBar: true,
+      showBorder: true,
+      accentColor: "#00E5FF",
+      backdropColor: "#121420",
+      wallpaperPreset: "TRANSPARENT",
+      wallpaperCustomColor: "#14182B",
+      wallpaperFit: "COVER",
+      wallpaperDim: 0,
+      wallpaperName: null,
+      wallpaperImage: null
+    },
+    activeTab: "grid",
+    mp4BgMode: "BLACK",
+    mp4CustomColor: "#00FF00",
     activeSkinPackId: null,
     activeAccessCode: null,
     exportFormat: "WEBM_ALPHA",
@@ -205,7 +249,21 @@
     if (ev.noteAlpha == null) ev.noteAlpha = 1;
     if (ev.notesVisible === undefined) ev.notesVisible = true;
     if (ev.strumsVisible === undefined) ev.strumsVisible = true;
+    if (ev.affectWindow === undefined) ev.affectWindow = false;
+    if (ev.winOffsetX == null) ev.winOffsetX = 0;
+    if (ev.winOffsetY == null) ev.winOffsetY = 0;
+    if (ev.winWidthScale == null) ev.winWidthScale = 1;
+    if (ev.winHeightScale == null) ev.winHeightScale = 1;
+    if (ev.winAngleDeg == null) ev.winAngleDeg = 0;
+    if (ev.winAlpha == null) ev.winAlpha = 1;
     return ev;
+  }
+
+  function effectiveMp4BgColor() {
+    if (state.mp4BgMode === "GREEN_SCREEN") return "#00FF00";
+    if (state.mp4BgMode === "BLUE_SCREEN") return "#0000FF";
+    if (state.mp4BgMode === "CUSTOM") return state.mp4CustomColor || "#00FF00";
+    return "#000000";
   }
 
   function loadBundle(bundle) {
@@ -262,6 +320,7 @@
     refreshSongPanel();
     refreshModchartPanel();
     refreshEventsPanel();
+    refreshWindowsPanel();
     refreshNoteskinPanel();
     refreshExportEngineChips();
   }
@@ -275,6 +334,9 @@
   }
 
   function renderStage() {
+    var mp4Preview = (state.activeTab === "export" && state.exportFormat === "MP4")
+      ? effectiveMp4BgColor()
+      : null;
     FC.renderStageFrame(el("stage-canvas"), {
       chart: state.chart,
       modchartEvents: state.modchartEvents,
@@ -287,7 +349,9 @@
       showPlayer: state.showPlayer,
       noteskin: state.noteskin,
       customSplash: state.customSplash,
-      customHud: state.customHud
+      customHud: state.customHud,
+      windowConfig: state.windowConfig,
+      mp4BgPreviewColor: mp4Preview
     });
   }
 
@@ -601,18 +665,22 @@
       pillsWrap.appendChild(chip);
     });
 
-    var sliderKeys = ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"];
+    var sliderKeys = [
+      "offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp",
+      "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha",
+      "winOffsetX", "winOffsetY", "winWidthScale", "winHeightScale", "winAngleDeg", "winAlpha"
+    ];
     sliderKeys.forEach(function (k) {
       var sliderEl = el("mod-" + k);
       var numEl = el("num-" + k);
-      var val = Number(sel[k] != null ? sel[k] : 0);
+      var val = Number(sel[k] != null ? sel[k] : (k === "winWidthScale" || k === "winHeightScale" || k === "winAlpha" ? 1 : 0));
       if (sliderEl) {
         var sMin = Number(sliderEl.min);
         var sMax = Number(sliderEl.max);
         sliderEl.value = String(Math.max(sMin, Math.min(sMax, val)));
       }
       if (numEl) {
-        numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
+        numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha" || k === "winWidthScale" || k === "winHeightScale" || k === "winAlpha")
           ? val.toFixed(2)
           : (k === "waveSpeed" ? val.toFixed(1) : String(Math.round(val)));
       }
@@ -622,6 +690,11 @@
     el("btn-mod-notes-vis").textContent = sel.notesVisible !== false ? "Notes Visible: ON" : "Notes Visible: OFF";
     el("btn-mod-strums-vis").classList.toggle("fc-chip-active", sel.strumsVisible !== false);
     el("btn-mod-strums-vis").textContent = sel.strumsVisible !== false ? "Strums Visible: ON" : "Strums Visible: OFF";
+    if (el("btn-mod-affect-win")) {
+      el("btn-mod-affect-win").classList.toggle("fc-chip-active-magenta", Boolean(sel.affectWindow));
+      el("btn-mod-affect-win").textContent = sel.affectWindow ? "Affect Window: ON" : "Affect Window: OFF";
+      el("mod-win-fields").hidden = !sel.affectWindow;
+    }
   }
 
   function refreshEventsPanel() {
@@ -663,11 +736,66 @@
     } else if (lowerName.indexOf("scroll speed") >= 0) {
       hintEl.hidden = false;
       hintEl.textContent = "Change Scroll Speed: V1 = multiplier (e.g. 1.35), V2 = tween seconds (e.g. 0.75).";
+    } else if (lowerName.indexOf("move window") >= 0) {
+      hintEl.hidden = false;
+      hintEl.textContent = "Move Window: V1 = \"x,y\" (0..1 normalized or pixel offset), V2 = \"durSec,easing\" (sine, quad, back, elastic, bounce, linear).";
+    } else if (lowerName.indexOf("resize window") >= 0) {
+      hintEl.hidden = false;
+      hintEl.textContent = "Resize Window: V1 = \"wScale,hScale\" (e.g. 0.58,0.58 or pixels), V2 = \"durSec,easing\".";
     } else {
       hintEl.hidden = true;
     }
     var curSt = Math.max(0, Math.floor(state.chart.timeToStep(state.currentTimeMs)));
     el("btn-move-event-playhead").textContent = "Move Event to Playhead (Step " + curSt + ")";
+  }
+
+  function refreshWindowsPanel() {
+    var wc = state.windowConfig;
+    if (!wc || !el("panel-windows")) return;
+    el("btn-win-enabled").classList.toggle("fc-chip-active-magenta", Boolean(wc.enabled));
+    el("btn-win-enabled").textContent = wc.enabled ? "Window Mode: ON" : "Window Mode: OFF";
+    el("input-win-title").value = wc.title || "FunkinChart Window";
+    el("btn-win-titlebar").classList.toggle("fc-chip-active", wc.showTitleBar !== false);
+    el("btn-win-titlebar").textContent = wc.showTitleBar !== false ? "Title Bar: ON" : "Title Bar: OFF";
+    el("btn-win-border").classList.toggle("fc-chip-active", wc.showBorder !== false);
+    el("btn-win-border").textContent = wc.showBorder !== false ? "Border: ON" : "Border: OFF";
+
+    el("input-win-accent").value = wc.accentColor;
+    el("input-win-accent-hex").value = wc.accentColor.toUpperCase();
+    el("input-win-backdrop").value = wc.backdropColor;
+    el("input-win-backdrop-hex").value = wc.backdropColor.toUpperCase();
+
+    el("win-x").value = String(wc.normX);
+    el("val-win-x").textContent = Math.round(wc.normX * 100) + "%";
+    el("win-y").value = String(wc.normY);
+    el("val-win-y").textContent = Math.round(wc.normY * 100) + "%";
+    el("win-w").value = String(wc.widthScale);
+    el("val-win-w").textContent = Math.round(wc.widthScale * 100) + "%";
+    el("win-h").value = String(wc.heightScale);
+    el("val-win-h").textContent = Math.round(wc.heightScale * 100) + "%";
+    el("win-radius").value = String(wc.cornerRadiusPx);
+    el("val-win-radius").textContent = Math.round(wc.cornerRadiusPx) + "px";
+    el("win-angle").value = String(wc.angleDeg);
+    el("val-win-angle").textContent = Math.round(wc.angleDeg) + " deg";
+    el("win-alpha").value = String(wc.alpha);
+    el("val-win-alpha").textContent = Math.round(wc.alpha * 100) + "%";
+    el("win-bd-alpha").value = String(wc.backdropAlpha);
+    el("val-win-bd-alpha").textContent = Math.round(wc.backdropAlpha * 100) + "%";
+
+    document.querySelectorAll("#wallpaper-preset-row .fc-chip").forEach(function (c) {
+      c.classList.toggle("fc-chip-active", c.getAttribute("data-wp") === wc.wallpaperPreset);
+    });
+    document.querySelectorAll("#wallpaper-fit-row .fc-chip").forEach(function (c) {
+      c.classList.toggle("fc-chip-active", c.getAttribute("data-wpfit") === wc.wallpaperFit);
+    });
+    el("input-wp-color").value = wc.wallpaperCustomColor;
+    el("input-wp-hex").value = wc.wallpaperCustomColor.toUpperCase();
+    el("wallpaper-dim").value = String(wc.wallpaperDim);
+    el("val-wp-dim").textContent = Math.round(wc.wallpaperDim * 100) + "%";
+    el("btn-clear-wallpaper-img").hidden = !wc.wallpaperImage;
+    el("wallpaper-status").textContent = wc.wallpaperImage
+      ? ("Image: " + (wc.wallpaperName || "Custom Wallpaper") + " | Fit: " + wc.wallpaperFit)
+      : ("Wallpaper: " + wc.wallpaperPreset + (wc.wallpaperPreset === "TRANSPARENT" ? " (Alpha Preserved)" : ""));
   }
 
   function refreshNoteskinPanel() {
@@ -771,6 +899,25 @@
     el("chip-hud-score").classList.toggle("fc-chip-active", hud.showScoreText !== false);
     el("chip-hud-timebar").classList.toggle("fc-chip-active", hud.showTimeBar !== false);
     el("chip-hud-popup").classList.toggle("fc-chip-active", hud.showRatingPopup !== false);
+
+    // Rating & Combo Movement Animation Selector
+    var animRow = el("rating-anim-row");
+    if (animRow) {
+      animRow.innerHTML = "";
+      var activeAnim = hud.ratingComboAnim || "CLASSIC_HOP";
+      RATING_COMBO_ANIMS.forEach(function (item) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "fc-chip" + (activeAnim === item.id ? " fc-chip-active" : "");
+        btn.textContent = item.label;
+        btn.onclick = function () {
+          state.customHud.ratingComboAnim = item.id;
+          refreshNoteskinPanel();
+          renderStage();
+        };
+        animRow.appendChild(btn);
+      });
+    }
 
     // Custom Rating PNGs (incl. Miss) & Score Digit PNGs (0-9)
     var rp = hud.ratingPopup;
@@ -1316,7 +1463,28 @@
         statsFontPreset: hud.statsFontPreset,
         statsFontName: hud.statsFontName,
         statsFontScale: hud.statsFontScale,
-        statsFontColor: hud.statsFontColor
+        statsFontColor: hud.statsFontColor,
+        ratingComboAnim: hud.ratingComboAnim || "CLASSIC_HOP"
+      },
+      windowConfig: {
+        enabled: state.windowConfig.enabled,
+        title: state.windowConfig.title,
+        normX: state.windowConfig.normX,
+        normY: state.windowConfig.normY,
+        widthScale: state.windowConfig.widthScale,
+        heightScale: state.windowConfig.heightScale,
+        cornerRadiusPx: state.windowConfig.cornerRadiusPx,
+        angleDeg: state.windowConfig.angleDeg,
+        alpha: state.windowConfig.alpha,
+        backdropAlpha: state.windowConfig.backdropAlpha,
+        showTitleBar: state.windowConfig.showTitleBar,
+        showBorder: state.windowConfig.showBorder,
+        accentColor: state.windowConfig.accentColor,
+        backdropColor: state.windowConfig.backdropColor,
+        wallpaperPreset: state.windowConfig.wallpaperPreset,
+        wallpaperCustomColor: state.windowConfig.wallpaperCustomColor,
+        wallpaperFit: state.windowConfig.wallpaperFit,
+        wallpaperDim: state.windowConfig.wallpaperDim
       }
     };
   }
@@ -1358,8 +1526,12 @@
         statsFontName: hc.statsFontName || null,
         statsFontFamily: null,
         statsFontScale: hc.statsFontScale != null ? hc.statsFontScale : 1.0,
-        statsFontColor: hc.statsFontColor || "#FFFFFF"
+        statsFontColor: hc.statsFontColor || "#FFFFFF",
+        ratingComboAnim: hc.ratingComboAnim || "CLASSIC_HOP"
       });
+    }
+    if (snap.windowConfig) {
+      Object.assign(state.windowConfig, snap.windowConfig);
     }
     if (snap.activeSkinPackId) {
       var matchingPack = getBuiltInPacks().concat(readUserSkinPacks()).find(function (p) { return p.id === snap.activeSkinPackId; });
@@ -1371,12 +1543,48 @@
     refreshAll();
   }
 
+  function remainingCodeCooldownMs() {
+    try {
+      var raw = Number(localStorage.getItem(STORAGE_CODE_GEN_TS_KEY) || "0");
+      if (!raw || isNaN(raw)) return 0;
+      var rem = raw + CODE_GEN_COOLDOWN_MS - Date.now();
+      return rem > 0 ? rem : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function formatCooldown(ms) {
+    if (ms <= 0) return "Ready";
+    var totalMinutes = Math.ceil(ms / 60000);
+    var days = Math.floor(totalMinutes / (24 * 60));
+    var hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+    var mins = totalMinutes % 60;
+    if (days > 0) return days + "d " + hours + "h " + mins + "m";
+    if (hours > 0) return hours + "h " + mins + "m";
+    return mins + "m";
+  }
+
   function refreshAccountModalUi() {
     var code = state.activeAccessCode;
     el("active-code-display").textContent = code || "Guest Mode (No code linked)";
     el("btn-copy-code").hidden = !code;
     el("btn-save-cloud").hidden = !code;
     el("btn-open-account").textContent = code ? ("Code: " + code.slice(-4)) : "Guest";
+
+    var rem = remainingCodeCooldownMs();
+    var signupBtn = el("btn-signup-code");
+    var cooldownBox = el("account-cooldown-note");
+    if (rem > 0) {
+      var txt = formatCooldown(rem);
+      signupBtn.disabled = true;
+      signupBtn.textContent = "Cooldown: " + txt;
+      if (cooldownBox) cooldownBox.textContent = "Random code limit: 1 code every 3 days. Next code available in " + txt + ". Log in with an existing code or save anytime.";
+    } else {
+      signupBtn.disabled = false;
+      signupBtn.textContent = "Sign Up: Generate Random Code";
+      if (cooldownBox) cooldownBox.textContent = "Random code cooldown: Ready to generate (1 new random code per 3 days).";
+    }
   }
 
   function refreshExportEngineChips() {
@@ -1502,6 +1710,8 @@
       noteskin: state.noteskin,
       customSplash: state.customSplash,
       customHud: state.customHud,
+      windowConfig: state.windowConfig,
+      mp4BgColor: effectiveMp4BgColor(),
       width: width,
       height: height,
       fps: fps,
@@ -1523,6 +1733,12 @@
       }
       if (state.exportFormat === "MOV_ALPHA" && !signal.cancelled) {
         await FC.exportMovAlpha(Object.assign({}, commonOpts, { filename: baseName + "_alpha.mov" }));
+      }
+      if (state.exportFormat === "GIF_ALPHA" && !signal.cancelled) {
+        await FC.exportGifAlpha(Object.assign({}, commonOpts, { filename: baseName + "_alpha.gif" }));
+      }
+      if (state.exportFormat === "WEBP_ALPHA" && !signal.cancelled) {
+        await FC.exportWebpAlpha(Object.assign({}, commonOpts, { filename: baseName + "_alpha.webp" }));
       }
       if (state.exportFormat === "MP4" && !signal.cancelled) {
         await FC.exportMp4Video(Object.assign({}, commonOpts, { filename: baseName + ".mp4" }));
@@ -1553,10 +1769,12 @@
     document.querySelectorAll(".fc-tab").forEach(function (tabBtn) {
       tabBtn.onclick = function () {
         var name = tabBtn.getAttribute("data-tab");
+        state.activeTab = name;
         document.querySelectorAll(".fc-tab").forEach(function (b) { b.classList.remove("active"); });
         document.querySelectorAll(".fc-panel").forEach(function (p) { p.classList.remove("active"); });
         tabBtn.classList.add("active");
         el("panel-" + name).classList.add("active");
+        renderStage();
       };
     });
 
@@ -1813,7 +2031,11 @@
       pad.addEventListener("pointercancel", function () { dragging = false; });
     })();
 
-    ["offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp", "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha"].forEach(function (k) {
+    [
+      "offsetX", "offsetY", "waveAmpX", "waveAmpY", "waveSpeed", "drunkAmp",
+      "angleDeg", "scaleX", "scaleY", "alpha", "noteAlpha",
+      "winOffsetX", "winOffsetY", "winWidthScale", "winHeightScale", "winAngleDeg", "winAlpha"
+    ].forEach(function (k) {
       var sliderEl = el("mod-" + k);
       var numEl = el("num-" + k);
       function applyModNumeric(v, fromSlider) {
@@ -1821,7 +2043,7 @@
         updateSelectedMod(function (ev) {
           ev[k] = v;
           if (fromSlider && numEl) {
-            numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha")
+            numEl.value = (k === "scaleX" || k === "scaleY" || k === "alpha" || k === "noteAlpha" || k === "winWidthScale" || k === "winHeightScale" || k === "winAlpha")
               ? v.toFixed(2)
               : (k === "waveSpeed" ? v.toFixed(1) : String(Math.round(v)));
           }
@@ -1859,6 +2081,144 @@
     el("btn-mod-strums-vis").onclick = function () {
       updateSelectedMod(function (ev) { ev.strumsVisible = !(ev.strumsVisible !== false); refreshModchartPanel(); });
     };
+    if (el("btn-mod-affect-win")) {
+      el("btn-mod-affect-win").onclick = function () {
+        updateSelectedMod(function (ev) { ev.affectWindow = !Boolean(ev.affectWindow); refreshModchartPanel(); });
+      };
+    }
+
+    // Windows & Wallpaper behind Windows
+    if (el("btn-win-enabled")) {
+      el("btn-win-enabled").onclick = function () {
+        state.windowConfig.enabled = !state.windowConfig.enabled;
+        refreshWindowsPanel();
+        renderStage();
+      };
+      el("btn-win-add-move").onclick = function () {
+        var ev = { id: FC.nextId(), timeMs: state.currentTimeMs, eventName: "Move Window", value1: "0.28,0.34", value2: "0.45,sine" };
+        state.chart.events.push(ev);
+        state.chart.events.sort(function (a, b) { return a.timeMs - b.timeMs; });
+        state.selectedSongEventId = ev.id;
+        state.windowConfig.enabled = true;
+        refreshAll();
+        showToast("Added Move Window event at playhead");
+      };
+      el("btn-win-add-resize").onclick = function () {
+        var ev = { id: FC.nextId(), timeMs: state.currentTimeMs, eventName: "Resize Window", value1: "0.58,0.58", value2: "0.45,back" };
+        state.chart.events.push(ev);
+        state.chart.events.sort(function (a, b) { return a.timeMs - b.timeMs; });
+        state.selectedSongEventId = ev.id;
+        state.windowConfig.enabled = true;
+        refreshAll();
+        showToast("Added Resize Window event at playhead");
+      };
+      el("btn-win-reset").onclick = function () {
+        var keepImg = state.windowConfig.wallpaperImage;
+        var keepName = state.windowConfig.wallpaperName;
+        state.windowConfig = {
+          enabled: state.windowConfig.enabled,
+          title: "FunkinChart Window",
+          normX: 0.5,
+          normY: 0.5,
+          widthScale: 0.82,
+          heightScale: 0.82,
+          cornerRadiusPx: 18,
+          angleDeg: 0,
+          alpha: 1.0,
+          backdropAlpha: 0.78,
+          showTitleBar: true,
+          showBorder: true,
+          accentColor: "#00E5FF",
+          backdropColor: "#121420",
+          wallpaperPreset: state.windowConfig.wallpaperPreset,
+          wallpaperCustomColor: state.windowConfig.wallpaperCustomColor,
+          wallpaperFit: state.windowConfig.wallpaperFit,
+          wallpaperDim: state.windowConfig.wallpaperDim,
+          wallpaperName: keepName,
+          wallpaperImage: keepImg
+        };
+        refreshWindowsPanel();
+        renderStage();
+      };
+      el("input-win-title").oninput = function (e) { state.windowConfig.title = e.target.value; renderStage(); };
+      el("btn-win-titlebar").onclick = function () { state.windowConfig.showTitleBar = !(state.windowConfig.showTitleBar !== false); refreshWindowsPanel(); renderStage(); };
+      el("btn-win-border").onclick = function () { state.windowConfig.showBorder = !(state.windowConfig.showBorder !== false); refreshWindowsPanel(); renderStage(); };
+
+      function bindWinColor(pickerId, hexId, prop) {
+        el(pickerId).oninput = function (e) {
+          state.windowConfig[prop] = e.target.value.toUpperCase();
+          el(hexId).value = state.windowConfig[prop];
+          renderStage();
+        };
+        el(hexId).oninput = function (e) {
+          var raw = e.target.value.trim();
+          if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+            var norm = (raw.charAt(0) === "#" ? raw : "#" + raw).toUpperCase();
+            state.windowConfig[prop] = norm;
+            el(pickerId).value = norm;
+            renderStage();
+          }
+        };
+      }
+      bindWinColor("input-win-accent", "input-win-accent-hex", "accentColor");
+      bindWinColor("input-win-backdrop", "input-win-backdrop-hex", "backdropColor");
+      bindWinColor("input-wp-color", "input-wp-hex", "wallpaperCustomColor");
+
+      [
+        ["win-x", "normX"],
+        ["win-y", "normY"],
+        ["win-w", "widthScale"],
+        ["win-h", "heightScale"],
+        ["win-radius", "cornerRadiusPx"],
+        ["win-angle", "angleDeg"],
+        ["win-alpha", "alpha"],
+        ["win-bd-alpha", "backdropAlpha"],
+        ["wallpaper-dim", "wallpaperDim"]
+      ].forEach(function (pair) {
+        el(pair[0]).oninput = function (e) {
+          state.windowConfig[pair[1]] = Number(e.target.value);
+          refreshWindowsPanel();
+          renderStage();
+        };
+      });
+
+      document.querySelectorAll("#wallpaper-preset-row .fc-chip").forEach(function (c) {
+        c.onclick = function () {
+          state.windowConfig.wallpaperPreset = c.getAttribute("data-wp") || "TRANSPARENT";
+          if (!state.windowConfig.enabled && state.windowConfig.wallpaperPreset !== "TRANSPARENT") {
+            state.windowConfig.enabled = true;
+          }
+          refreshWindowsPanel();
+          renderStage();
+        };
+      });
+      document.querySelectorAll("#wallpaper-fit-row .fc-chip").forEach(function (c) {
+        c.onclick = function () {
+          state.windowConfig.wallpaperFit = c.getAttribute("data-wpfit") || "COVER";
+          refreshWindowsPanel();
+          renderStage();
+        };
+      });
+      el("input-wallpaper-img").onchange = function (e) {
+        var file = e.target.files[0];
+        if (!file) return;
+        loadImageFile(file, function (img) {
+          state.windowConfig.wallpaperImage = img;
+          state.windowConfig.wallpaperName = file.name;
+          state.windowConfig.enabled = true;
+          refreshWindowsPanel();
+          renderStage();
+          showToast("Loaded wallpaper image: " + file.name);
+        }, function () { showToast("Could not decode wallpaper image"); });
+        e.target.value = "";
+      };
+      el("btn-clear-wallpaper-img").onclick = function () {
+        state.windowConfig.wallpaperImage = null;
+        state.windowConfig.wallpaperName = null;
+        refreshWindowsPanel();
+        renderStage();
+      };
+    }
 
     // Song Events Presets & Inspector
     var songEventPresetRow = el("song-event-preset-row");
@@ -2333,7 +2693,9 @@
     var formatMeta = {
       WEBM_ALPHA: { label: "Download WebM Alpha", note: "VP8 WebM with embedded alpha channel for transparent overlays." },
       MOV_ALPHA: { label: "Download MOV Alpha", note: "QuickTime .mov (32-bit RGBA PNG) preserves full alpha transparency." },
-      MP4: { label: "Download MP4 Video", note: "Standard .mp4 on solid black (#000000) for universal playback or Screen/Luma blend." },
+      GIF_ALPHA: { label: "Download GIF Alpha", note: "Animated .gif with transparent background for universal overlays & chats." },
+      WEBP_ALPHA: { label: "Download WebP Alpha", note: "Animated .webp with full alpha channel and smaller file sizes." },
+      MP4: { label: "Download MP4 Video", note: "Standard .mp4 rendered on Black, Green Screen, Blue Screen, or Custom color." },
       PNG_ZIP: { label: "Download PNG Sequence ZIP", note: "Lossless 32-bit RGBA PNG frame sequence packaged in ZIP." },
       BOTH: { label: "Download WebM + PNG ZIP", note: "Downloads WebM Alpha video followed by lossless PNG sequence ZIP." }
     };
@@ -2341,6 +2703,17 @@
       var meta = formatMeta[state.exportFormat] || formatMeta.WEBM_ALPHA;
       el("btn-download-video").textContent = meta.label;
       if (el("export-format-note")) el("export-format-note").textContent = meta.note;
+      var mp4Box = el("mp4-bg-screen-box");
+      if (mp4Box) {
+        mp4Box.hidden = state.exportFormat !== "MP4";
+        document.querySelectorAll("#mp4-bg-chips .fc-chip").forEach(function (c) {
+          c.classList.toggle("fc-chip-active", c.getAttribute("data-mp4bg") === state.mp4BgMode);
+        });
+        el("mp4-bg-custom-row").hidden = state.mp4BgMode !== "CUSTOM";
+        el("input-mp4-bg-color").value = state.mp4CustomColor;
+        el("input-mp4-bg-hex").value = state.mp4CustomColor.toUpperCase();
+      }
+      renderStage();
     }
     document.querySelectorAll("#export-format-chips .fc-chip").forEach(function (chip) {
       chip.onclick = function () {
@@ -2350,6 +2723,25 @@
         updateExportFormatMeta();
       };
     });
+    document.querySelectorAll("#mp4-bg-chips .fc-chip").forEach(function (chip) {
+      chip.onclick = function () {
+        state.mp4BgMode = chip.getAttribute("data-mp4bg") || "BLACK";
+        updateExportFormatMeta();
+      };
+    });
+    el("input-mp4-bg-color").oninput = function (e) {
+      state.mp4BgMode = "CUSTOM";
+      state.mp4CustomColor = e.target.value.toUpperCase();
+      updateExportFormatMeta();
+    };
+    el("input-mp4-bg-hex").oninput = function (e) {
+      var raw = e.target.value.trim();
+      if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+        state.mp4BgMode = "CUSTOM";
+        state.mp4CustomColor = (raw.charAt(0) === "#" ? raw : "#" + raw).toUpperCase();
+        updateExportFormatMeta();
+      }
+    };
     updateExportFormatMeta();
     el("chip-exp-opp").onclick = function () { state.showOpponent = !state.showOpponent; refreshAll(); };
     el("chip-exp-bf").onclick = function () { state.showPlayer = !state.showPlayer; refreshAll(); };
@@ -2497,6 +2889,14 @@
       el("account-status-box").textContent = "Copied access code! Keep it private (DO NOT SHARE).";
     };
     el("btn-signup-code").onclick = async function () {
+      var rem = remainingCodeCooldownMs();
+      if (rem > 0) {
+        var waitText = formatCooldown(rem);
+        el("account-status-box").textContent = "Random code limit: 1 code every 3 days. Wait " + waitText + " or log in with your existing code.";
+        showToast("Next random code available in " + waitText);
+        refreshAccountModalUi();
+        return;
+      }
       var code = generateSecretAccessCode();
       var hash = await hashAccessCodeHex(code);
       var accounts = readAccountsMap();
@@ -2504,10 +2904,11 @@
       try {
         localStorage.setItem(STORAGE_ACCOUNTS_KEY, JSON.stringify(accounts));
         localStorage.setItem(STORAGE_LAST_CODE_KEY, code);
+        localStorage.setItem(STORAGE_CODE_GEN_TS_KEY, String(Date.now()));
       } catch (_) {}
       state.activeAccessCode = code;
       refreshAccountModalUi();
-      el("account-status-box").textContent = "Account created & workspace saved under " + code + ". Do NOT share this code!";
+      el("account-status-box").textContent = "Account created & workspace saved under " + code + ". Do NOT share this code! Next new random code unlocks in 3 days.";
       showToast("Signed up! Save your secret code safely.");
     };
     el("btn-save-cloud").onclick = async function () {

@@ -1,12 +1,18 @@
 package com.example.render
 
+import com.example.modchart.ModchartEngine
 import com.example.model.CustomHudConfig
 import com.example.model.FnfChart
 import com.example.model.FnfNote
 import com.example.model.HealthDrainConfig
 import com.example.model.IconBopStyle
+import com.example.model.ModchartEasing
+import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
+import com.example.model.RatingComboAnimStyle
+import com.example.model.WindowConfig
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
@@ -421,10 +427,6 @@ object StageEvaluator {
           shakeY += cos(timeMs * 0.11).toFloat() * amp * decay
         }
       }
-      if (dt <= 950.0) {
-        val extra = listOf(ev.value1, ev.value2).filter { it.isNotBlank() }.joinToString(" / ")
-        banner = if (extra.isNotEmpty()) "${ev.eventName.uppercase()}: $extra" else ev.eventName.uppercase()
-      }
     }
 
     return StageEventEffects(
@@ -432,7 +434,7 @@ object StageEvaluator {
       shakeX = shakeX,
       shakeY = shakeY,
       flashAlpha = flashAlpha.coerceIn(0f, 0.85f),
-      bannerText = banner,
+      bannerText = null,
       noteAlphaMult = noteAlphaMult,
       notesVisible = notesVisible,
       oppIconOverride = oppIconOverride,
@@ -549,6 +551,262 @@ object StageEvaluator {
       key.contains("bf") || key.contains("boyfriend") -> 0xFF31B0D1.toInt()
       key.contains("gold") || key.contains("alt") -> 0xFFFFCC33.toInt()
       else -> fallbackArgb
+    }
+  }
+
+  data class EvaluatedWindowState(
+    val enabled: Boolean,
+    val offsetX: Float,
+    val offsetY: Float,
+    val widthScale: Float,
+    val heightScale: Float,
+    val angleDeg: Float,
+    val alpha: Float,
+  )
+
+  private fun parseEasingToken(raw: String?): ModchartEasing {
+    val clean = raw?.trim()?.lowercase().orEmpty()
+    return when {
+      clean.contains("linear") -> ModchartEasing.LINEAR
+      clean.contains("quad") -> ModchartEasing.QUAD_OUT
+      clean.contains("cub") -> ModchartEasing.CUBIC_IN_OUT
+      clean.contains("back") -> ModchartEasing.BACK_OUT
+      clean.contains("elastic") -> ModchartEasing.ELASTIC_OUT
+      clean.contains("bounce") -> ModchartEasing.BOUNCE_OUT
+      else -> ModchartEasing.SINE_IN_OUT
+    }
+  }
+
+  private fun parseTwoFloats(raw: String, fallbackA: Float, fallbackB: Float): Pair<Float, Float> {
+    val parts = raw.split(',', ';', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+    val a = parts.getOrNull(0)?.toFloatOrNull() ?: fallbackA
+    val b = parts.getOrNull(1)?.toFloatOrNull() ?: fallbackB
+    return a to b
+  }
+
+  fun evaluateWindowState(
+    timeMs: Double,
+    currentStep: Double,
+    chart: FnfChart,
+    modchartEvents: List<ModchartEvent>,
+    windowConfig: WindowConfig,
+  ): EvaluatedWindowState {
+    if (!windowConfig.enabled) {
+      return EvaluatedWindowState(
+        enabled = false,
+        offsetX = 0f,
+        offsetY = 0f,
+        widthScale = 1f,
+        heightScale = 1f,
+        angleDeg = 0f,
+        alpha = 1f,
+      )
+    }
+
+    var winX = windowConfig.baseX
+    var winY = windowConfig.baseY
+    var winW = windowConfig.baseWidthScale.coerceIn(0.25f, 1.5f)
+    var winH = windowConfig.baseHeightScale.coerceIn(0.25f, 1.5f)
+
+    val sortedSongEvents = chart.events.sortedBy { it.timeMs }
+    for (ev in sortedSongEvents) {
+      if (timeMs < ev.timeMs) break
+      val key = ev.eventName.trim().lowercase()
+      val isMove = key.contains("move window") || key == "window move"
+      val isResize = key.contains("resize window") || key == "window resize"
+      if (!isMove && !isResize) continue
+
+      val v2Parts = ev.value2.split(',', ';', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+      val durSec = v2Parts.getOrNull(0)?.toFloatOrNull()?.coerceIn(0f, 12f) ?: 0.5f
+      val easing = parseEasingToken(v2Parts.getOrNull(1))
+      val durMs = (durSec * 1000f).toDouble()
+      val progress = if (durMs <= 1.0) 1f else (((timeMs - ev.timeMs) / durMs).toFloat()).coerceIn(0f, 1f)
+      val eased = ModchartEngine.applyEasing(easing, progress)
+
+      if (isMove) {
+        val (targetX, targetY) = parseTwoFloats(ev.value1, winX, winY)
+        winX += (targetX - winX) * eased
+        winY += (targetY - winY) * eased
+      } else if (isResize) {
+        val (rawW, rawH) = parseTwoFloats(ev.value1, winW, winH)
+        val targetW = rawW.coerceIn(0.22f, 1.5f)
+        val targetH = rawH.coerceIn(0.22f, 1.5f)
+        winW += (targetW - winW) * eased
+        winH += (targetH - winH) * eased
+      }
+    }
+
+    val modWin = ModchartEngine.evaluateWindowTransform(currentStep, modchartEvents)
+    return EvaluatedWindowState(
+      enabled = true,
+      offsetX = winX + modWin.offsetX,
+      offsetY = winY + modWin.offsetY,
+      widthScale = (winW * modWin.widthScale).coerceIn(0.2f, 1.6f),
+      heightScale = (winH * modWin.heightScale).coerceIn(0.2f, 1.6f),
+      angleDeg = windowConfig.angleDeg + modWin.angleDeg,
+      alpha = (windowConfig.alpha * modWin.alpha).coerceIn(0f, 1f),
+    )
+  }
+
+  data class RatingMotionPose(
+    val dx: Float = 0f,
+    val dy: Float = 0f,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val angleDeg: Float = 0f,
+    val alpha: Float = 1f,
+  )
+
+  fun evaluateRatingComboMotion(
+    style: RatingComboAnimStyle,
+    ageMs: Double,
+    unitScale: Float,
+    digitIndex: Int = -1,
+  ): RatingMotionPose {
+    val safeAge = ageMs.coerceIn(0.0, 520.0)
+    val p = (safeAge / 520.0).toFloat().coerceIn(0f, 1f)
+    val baseAlpha = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
+    val secT = (safeAge / 1000.0).toFloat()
+    val digitDelay = if (digitIndex >= 0) digitIndex * 0.045f else 0f
+    val localP = (p - digitDelay).coerceIn(0f, 1f)
+
+    return when (style) {
+      RatingComboAnimStyle.CLASSIC_HOP -> RatingMotionPose(
+        dx = 0f,
+        dy = (-165f * secT + 310f * secT * secT) * unitScale,
+        scaleX = 1f,
+        scaleY = 1f,
+        angleDeg = 0f,
+        alpha = baseAlpha,
+      )
+      RatingComboAnimStyle.ELASTIC_POP -> {
+        val snap = (localP / 0.35f).coerceIn(0f, 1f)
+        val el = ModchartEngine.applyEasing(ModchartEasing.ELASTIC_OUT, snap)
+        val sc = 0.55f + 0.55f * el
+        RatingMotionPose(
+          dx = 0f,
+          dy = (-26f * sin(localP * PI)).toFloat() * unitScale,
+          scaleX = sc,
+          scaleY = sc,
+          angleDeg = ((1f - el) * -10f),
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.SWIRL_SPIRAL -> {
+        val r = (1f - localP) * 28f * unitScale
+        val theta = localP * 3.5f * PI.toFloat() + (if (digitIndex >= 0) digitIndex * 0.5f else 0f)
+        RatingMotionPose(
+          dx = cos(theta) * r,
+          dy = (-52f * localP * unitScale) + sin(theta) * r * 0.6f,
+          scaleX = 0.85f + 0.3f * (1f - localP),
+          scaleY = 0.85f + 0.3f * (1f - localP),
+          angleDeg = (1f - localP) * -22f + sin(theta) * 12f,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.SHAKE_SLAM -> {
+        val amp = (1f - (localP * 1.4f).coerceAtMost(1f)) * 18f * unitScale
+        val slam = ModchartEngine.applyEasing(ModchartEasing.BACK_OUT, (localP / 0.25f).coerceIn(0f, 1f))
+        RatingMotionPose(
+          dx = sin(localP * 48f + (digitIndex + 1)) * amp,
+          dy = cos(localP * 56f) * amp * 0.7f,
+          scaleX = 1.45f - 0.45f * slam,
+          scaleY = 1.45f - 0.45f * slam,
+          angleDeg = sin(localP * 42f) * 9f * (1f - localP),
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.FLOAT_DRIFT -> RatingMotionPose(
+        dx = sin(localP * 5f + digitIndex * 0.4f) * 18f * unitScale,
+        dy = (-95f * localP) * unitScale,
+        scaleX = 1f + 0.08f * sin(localP * PI).toFloat(),
+        scaleY = 1f + 0.08f * sin(localP * PI).toFloat(),
+        angleDeg = sin(localP * 4f) * 5f,
+        alpha = (1f - localP * 0.92f).coerceIn(0f, 1f),
+      )
+      RatingComboAnimStyle.ZOOM_SNAP -> {
+        val snap = (localP / 0.22f).coerceIn(0f, 1f)
+        val sc = 0.35f + 0.85f * ModchartEngine.applyEasing(ModchartEasing.BACK_OUT, snap) - 0.15f * localP
+        RatingMotionPose(
+          dx = 0f,
+          dy = (-14f * localP) * unitScale,
+          scaleX = sc,
+          scaleY = sc,
+          angleDeg = 0f,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.WAVE_CASCADE -> {
+        val phase = digitIndex * 0.65f
+        val wave = sin(localP * 3f * PI.toFloat() - phase)
+        RatingMotionPose(
+          dx = (digitIndex.coerceAtLeast(0) - 1) * 4f * sin(localP * PI).toFloat() * unitScale,
+          dy = (wave * 24f - 48f * localP) * unitScale,
+          scaleX = 1f + 0.12f * abs(wave),
+          scaleY = 1f - 0.08f * abs(wave),
+          angleDeg = wave * 11f,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.FLIP_SPIN -> {
+        val spinT = (localP / 0.4f).coerceIn(0f, 1f)
+        val flipCos = cos(spinT * 2.0 * PI).toFloat()
+        RatingMotionPose(
+          dx = 0f,
+          dy = (-44f * sin(localP * PI).toFloat()) * unitScale,
+          scaleX = flipCos.let { if (abs(it) < 0.18f) 0.18f else it },
+          scaleY = 1.05f,
+          angleDeg = (1f - spinT) * 14f,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.GRAVITY_ARC -> {
+        val sideDir = if (digitIndex >= 0) ((digitIndex % 3) - 1) * 0.7f else 1f
+        val fall = 390f * secT * secT - 210f * secT
+        RatingMotionPose(
+          dx = (42f * secT * sideDir) * unitScale,
+          dy = fall * unitScale,
+          scaleX = 1f,
+          scaleY = 1f,
+          angleDeg = 22f * secT * sideDir,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.GLITCH_JITTER -> {
+        val stepTick = floor(localP * 14f)
+        val jx = sin(stepTick * 19.7f + (digitIndex + 2) * 3.1f) * 16f * unitScale
+        val jy = cos(stepTick * 23.3f + (digitIndex + 1) * 2.7f) * 11f * unitScale
+        RatingMotionPose(
+          dx = jx,
+          dy = jy - 18f * localP * unitScale,
+          scaleX = 1f + sin(stepTick * 11f) * 0.18f,
+          scaleY = 1f - cos(stepTick * 13f) * 0.14f,
+          angleDeg = sin(stepTick * 17f) * 8f,
+          alpha = if (stepTick.toInt() % 5 == 4) baseAlpha * 0.55f else baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.SLIDE_LEFT -> {
+        val slide = 1f - ModchartEngine.applyEasing(ModchartEasing.QUAD_OUT, (localP / 0.3f).coerceIn(0f, 1f))
+        RatingMotionPose(
+          dx = (95f * slide - 25f * localP) * unitScale,
+          dy = (-20f * localP) * unitScale,
+          scaleX = 1f + 0.15f * slide,
+          scaleY = 1f,
+          angleDeg = slide * 10f,
+          alpha = baseAlpha,
+        )
+      }
+      RatingComboAnimStyle.BOUNCE_DROP -> {
+        val drop = ModchartEngine.applyEasing(ModchartEasing.BOUNCE_OUT, (localP / 0.55f).coerceIn(0f, 1f))
+        RatingMotionPose(
+          dx = 0f,
+          dy = (-85f * (1f - drop)) * unitScale,
+          scaleX = 1.15f - 0.15f * drop,
+          scaleY = 0.85f + 0.15f * drop,
+          angleDeg = 0f,
+          alpha = baseAlpha,
+        )
+      }
     }
   }
 }

@@ -1,5 +1,7 @@
 package com.example.model
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -81,6 +83,8 @@ enum class FnfEventPreset(val eventName: String, val defaultVal1: String, val de
   CHANGE_BPM("Change BPM", "160", ""),
   SET_NOTE_VISIBILITY("Set Note Visibility", "OPPONENT", "false"),
   SET_NOTE_OPACITY("Set Note Opacity", "OPPONENT", "0.25"),
+  WINDOW_MOVE("Move Window", "160,-70", "0.5,sineInOut"),
+  WINDOW_RESIZE("Resize Window", "0.70,0.70", "0.5,backOut"),
   HEY("Hey!", "Both", ""),
   PLAY_ANIMATION("Play Animation", "hey", "bf"),
   CAMERA_FLASH("Camera Flash", "1.0", "FFFFFF"),
@@ -124,7 +128,6 @@ data class FnfChart(
   }
 
   fun totalDurationMs(): Double {
-    val starts = sectionStartTimesMs()
     var lastSectionEnd = 0.0
     if (sections.isNotEmpty()) {
       var activeBpm = bpm.coerceAtLeast(1f)
@@ -320,6 +323,14 @@ data class ModchartEvent(
   val mutualMirror: Boolean = false,
   val scrollMode: ScrollOverrideMode = ScrollOverrideMode.INHERIT,
   val middlescrollMode: MiddlescrollOverrideMode = MiddlescrollOverrideMode.INHERIT,
+  /** Window frame modchart controls (enabled when affectWindow is true). */
+  val affectWindow: Boolean = false,
+  val winOffsetX: Float = 0f,
+  val winOffsetY: Float = 0f,
+  val winWidthScale: Float = 1f,
+  val winHeightScale: Float = 1f,
+  val winAngleDeg: Float = 0f,
+  val winAlpha: Float = 1f,
 ) {
   fun matchesLane(lane: Int): Boolean =
     if (mutualMirror) true
@@ -342,9 +353,57 @@ data class LaneTransform(
   val strumsVisible: Boolean = true,
 )
 
+enum class WallpaperPreset(val label: String) {
+  TRANSPARENT("Transparent"),
+  DARK_GRID("Dark Tech Grid"),
+  SYNTHWAVE_SUNSET("Synthwave Grid"),
+  MIDNIGHT_NEON("Midnight Neon"),
+  CYBER_BLUE("Cyber Grid"),
+  SOLID_CUSTOM("Custom Color"),
+}
+
+enum class WallpaperFitMode(val label: String) {
+  COVER("Cover"),
+  CONTAIN("Contain"),
+  TILE("Tile"),
+}
+
+data class WindowConfig(
+  val enabled: Boolean = false,
+  val title: String = "FNF Stage Window",
+  val accentColorArgb: Int = 0xFF00E5FF.toInt(),
+  val bgColorArgb: Int = 0xFF10121E.toInt(),
+  val bgAlpha: Float = 0.88f,
+  val baseX: Float = 0f,
+  val baseY: Float = 0f,
+  val baseWidthScale: Float = 0.78f,
+  val baseHeightScale: Float = 0.78f,
+  val cornerRadiusDp: Float = 16f,
+  val angleDeg: Float = 0f,
+  val alpha: Float = 1f,
+  val showTitleBar: Boolean = true,
+  val showBorder: Boolean = true,
+  val wallpaperPreset: WallpaperPreset = WallpaperPreset.DARK_GRID,
+  val wallpaperCustomColorArgb: Int = 0xFF14182E.toInt(),
+  val wallpaperDim: Float = 0.2f,
+  val wallpaperFitMode: WallpaperFitMode = WallpaperFitMode.COVER,
+  val wallpaperBitmap: Bitmap? = null,
+  val wallpaperImageName: String? = null,
+  @Transient val wallpaperImageBitmap: ImageBitmap? = null,
+)
+
+enum class Mp4BackgroundMode(val label: String, val defaultArgb: Int) {
+  BLACK("Black Screen", 0xFF000000.toInt()),
+  GREEN_SCREEN("Green Screen", 0xFF00FF00.toInt()),
+  BLUE_SCREEN("Blue Screen", 0xFF0000FF.toInt()),
+  CUSTOM("Custom Color", 0xFF14182E.toInt()),
+}
+
 enum class ExportFormat(val label: String, val preservesAlpha: Boolean = true) {
   WEBM_ALPHA("WebM Alpha", true),
   MOV_ALPHA("MOV Alpha", true),
+  GIF_ALPHA("GIF Alpha", true),
+  WEBP_ALPHA("WebP Alpha", true),
   MP4("MP4 (H.264)", false),
   PNG_ZIP("PNG Sequence ZIP", true),
   BOTH("Both WebM + PNG ZIP", true),
@@ -360,6 +419,7 @@ enum class ChartWorkspaceTab(val label: String) {
   GRID("Grid"),
   EVENTS("Events"),
   MODCHART("Mods"),
+  WINDOWS("Win"),
   NOTESKIN("Skin"),
   SECTION("Sec"),
   SONG("Song"),

@@ -295,6 +295,21 @@ enum class StatsFontPreset(val label: String) {
   CUSTOM_FILE("Custom Font"),
 }
 
+enum class RatingComboAnimStyle(val label: String) {
+  CLASSIC_HOP("Classic Hop"),
+  ELASTIC_POP("Elastic Pop"),
+  SWIRL_SPIRAL("Swirl Spiral"),
+  SHAKE_SLAM("Shake Slam"),
+  FLOAT_DRIFT("Float Drift"),
+  ZOOM_SNAP("Zoom Snap"),
+  WAVE_CASCADE("Wave Cascade"),
+  FLIP_SPIN("Flip Spin"),
+  GRAVITY_ARC("Gravity Arc"),
+  GLITCH_JITTER("Glitch Jitter"),
+  SLIDE_LEFT("Slide Left"),
+  BOUNCE_DROP("Bounce Drop"),
+}
+
 data class CustomSkinPack(
   val id: String,
   val name: String,
@@ -352,6 +367,7 @@ data class CustomHudConfig(
   val showScoreText: Boolean = true,
   val showTimeBar: Boolean = true,
   val showRatingPopup: Boolean = true,
+  val ratingComboAnim: RatingComboAnimStyle = RatingComboAnimStyle.CLASSIC_HOP,
   val customHudTitle: String = "",
   val customRatingPopup: CustomRatingPopup = CustomRatingPopup(),
   val healthDrain: HealthDrainConfig = HealthDrainConfig(),

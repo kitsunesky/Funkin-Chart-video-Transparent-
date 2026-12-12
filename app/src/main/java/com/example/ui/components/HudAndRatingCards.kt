@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.model.CustomHudConfig
 import com.example.model.IconBopStyle
+import com.example.model.RatingComboAnimStyle
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
 import com.example.ui.theme.FnfCheckerSubtleA
@@ -265,8 +266,32 @@ fun CustomRatingAndScoreDigitsSection(
   onPickRatingXml: () -> Unit,
   onToggleRatingPopupEnabled: (Boolean) -> Unit,
   onClearRatingPopup: () -> Unit,
+  onUpdateHudConfig: ((CustomHudConfig) -> CustomHudConfig) -> Unit,
 ) {
   val ratingPopup = customHud.customRatingPopup
+
+  Text(
+    text = "RATING & COMBO MOVEMENT ANIMATION",
+    style = MaterialTheme.typography.titleSmall,
+    color = FnfCyan,
+  )
+  Row(
+    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    RatingComboAnimStyle.entries.forEach { animStyle ->
+      FilterChip(
+        selected = customHud.ratingComboAnim == animStyle,
+        onClick = { onUpdateHudConfig { it.copy(ratingComboAnim = animStyle) } },
+        label = { Text(animStyle.label, style = MaterialTheme.typography.labelSmall) },
+        colors = FilterChipDefaults.filterChipColors(
+          selectedContainerColor = FnfMagenta,
+          selectedLabelColor = FnfTextPrimary,
+        ),
+        modifier = Modifier.testTag("rating_anim_${animStyle.name.lowercase()}"),
+      )
+    }
+  }
 
   Text(
     text = "CUSTOM RATING POPUPS (INDIVIDUAL PNGs + OPTIONAL XML)",

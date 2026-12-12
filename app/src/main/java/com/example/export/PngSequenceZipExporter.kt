@@ -7,6 +7,7 @@ import com.example.model.CustomSplash
 import com.example.model.ExportResolution
 import com.example.model.FnfChart
 import com.example.model.ModchartEvent
+import com.example.model.WindowConfig
 import com.example.render.FnfStageBitmapRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -30,6 +31,8 @@ data class ExportSettings(
   val showSplashes: Boolean = true,
   val showOpponent: Boolean = true,
   val showPlayer: Boolean = true,
+  val mp4BackgroundArgb: Int = 0xFF000000.toInt(),
+  val windowConfig: WindowConfig = WindowConfig(),
 )
 
 object PngSequenceZipExporter {
@@ -82,6 +85,7 @@ object PngSequenceZipExporter {
           noteskin = noteskin,
           customSplash = customSplash,
           customHud = customHud,
+          windowConfig = settings.windowConfig,
         )
         frameBuffer.reset()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, frameBuffer)

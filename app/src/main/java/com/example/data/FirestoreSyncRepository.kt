@@ -19,8 +19,12 @@ import com.example.model.ModchartEasing
 import com.example.model.ModchartEvent
 import com.example.model.ModchartTarget
 import com.example.model.NoteskinEnginePreset
+import com.example.model.RatingComboAnimStyle
 import com.example.model.ScrollOverrideMode
 import com.example.model.StatsFontPreset
+import com.example.model.WallpaperFitMode
+import com.example.model.WallpaperPreset
+import com.example.model.WindowConfig
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
@@ -96,9 +100,32 @@ data class WorkspaceSnapshot(
   val chart: FnfChart,
   val modchartEvents: List<ModchartEvent>,
   val customHud: CustomHudConfig,
+  val windowConfig: WindowConfig? = null,
 )
 
 object SecretCodeUtil {
+  const val CODE_GEN_COOLDOWN_MS: Long = 3L * 24L * 60L * 60L * 1000L
+
+  fun remainingCooldownMs(lastGeneratedAtMs: Long, nowMs: Long): Long {
+    if (lastGeneratedAtMs <= 0L) return 0L
+    val elapsed = nowMs - lastGeneratedAtMs
+    return if (elapsed < 0L) 0L else (CODE_GEN_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+  }
+
+  fun formatCooldown(ms: Long): String {
+    if (ms <= 0L) return "Ready"
+    val totalSec = (ms / 1000L).coerceAtLeast(1L)
+    val days = totalSec / 86_400L
+    val hours = (totalSec % 86_400L) / 3_600L
+    val mins = (totalSec % 3_600L) / 60L
+    val secs = totalSec % 60L
+    return when {
+      days > 0L -> "${days}d ${hours}h ${mins}m"
+      hours > 0L -> "${hours}h ${mins}m"
+      mins > 0L -> "${mins}m ${secs}s"
+      else -> "${secs}s"
+    }
+  }
   private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
   private val secureRandom = SecureRandom()
 
@@ -136,6 +163,7 @@ object SecretCodeUtil {
 class FirestoreSyncRepository(
   private val db: FirebaseFirestore,
   context: Context? = null,
+  private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
   constructor(context: Context) : this(
     db = FirebaseFirestore.getInstance(
@@ -150,8 +178,21 @@ class FirestoreSyncRepository(
 
   companion object {
     const val CURRENT_CHANGELOG_VERSION = "0.10"
+    const val CODE_GEN_COOLDOWN_MS = SecretCodeUtil.CODE_GEN_COOLDOWN_MS
     private const val PREF_CHANGELOG_VERSION = "dismissed_changelog_version"
     private const val PREF_LAST_HINT = "last_code_hint"
+    private const val PREF_LAST_CODE_GEN_AT_MS = "last_code_gen_at_ms"
+  }
+
+  fun remainingCodeGenCooldownMs(): Long {
+    val lastGen = prefs?.getLong(PREF_LAST_CODE_GEN_AT_MS, 0L) ?: 0L
+    return SecretCodeUtil.remainingCooldownMs(lastGen, nowMsProvider())
+  }
+
+  fun canGenerateNewCode(): Boolean = remainingCodeGenCooldownMs() == 0L
+
+  fun markCodeGeneratedNow() {
+    prefs?.edit()?.putLong(PREF_LAST_CODE_GEN_AT_MS, nowMsProvider())?.apply()
   }
 
   fun isCloudSignedIn(): Boolean = !auth.currentUser?.uid.isNullOrBlank()
@@ -245,12 +286,22 @@ class FirestoreSyncRepository(
     snapshot: WorkspaceSnapshot,
     activeSkinPackId: String? = null,
   ): Result<String> {
+    val remainingMs = remainingCodeGenCooldownMs()
+    if (remainingMs > 0L) {
+      return Result.failure(
+        IllegalStateException(
+          "You can generate a new random code once every 3 days. Wait ${SecretCodeUtil.formatCooldown(remainingMs)} or log in with an existing code."
+        )
+      )
+    }
     val newCode = SecretCodeUtil.generateAccessCode()
     return saveWorkspaceForCode(
       rawCode = newCode,
       snapshot = snapshot,
       activeSkinPackId = activeSkinPackId,
-    ).map { newCode }
+    ).onSuccess {
+      markCodeGeneratedNow()
+    }.map { newCode }
   }
 
   suspend fun saveWorkspaceForCode(
@@ -269,7 +320,7 @@ class FirestoreSyncRepository(
       val serializedSongMeta = encodeSongMeta(snapshot.chart)
       val serializedSections = encodeSections(snapshot.chart.sections)
       val serializedEvents = encodeModchartEvents(snapshot.modchartEvents)
-      val serializedHud = encodeHudConfig(snapshot.customHud)
+      val serializedHud = encodeHudConfig(snapshot.customHud, snapshot.windowConfig)
 
       saveLocalWorkspace(
         codeHash = codeHash,
@@ -391,7 +442,7 @@ class FirestoreSyncRepository(
       val serializedSongMeta = encodeSongMeta(snapshot.chart)
       val serializedSections = encodeSections(snapshot.chart.sections)
       val serializedEvents = encodeModchartEvents(snapshot.modchartEvents)
-      val serializedHud = encodeHudConfig(snapshot.customHud)
+      val serializedHud = encodeHudConfig(snapshot.customHud, snapshot.windowConfig)
 
       saveLocalWorkspace(
         codeHash = activeCodeHash,
@@ -635,39 +686,75 @@ class FirestoreSyncRepository(
         "mutualMirror" to ev.mutualMirror,
         "scrollMode" to ev.scrollMode.name,
         "middlescrollMode" to ev.middlescrollMode.name,
+        "affectWindow" to ev.affectWindow,
+        "winOffsetX" to ev.winOffsetX.toDouble(),
+        "winOffsetY" to ev.winOffsetY.toDouble(),
+        "winWidthScale" to ev.winWidthScale.toDouble(),
+        "winHeightScale" to ev.winHeightScale.toDouble(),
+        "winAngleDeg" to ev.winAngleDeg.toDouble(),
+        "winAlpha" to ev.winAlpha.toDouble(),
       )
     }
 
-  private fun encodeHudConfig(hud: CustomHudConfig): Map<String, Any?> = mapOf(
-    "oppBarColorArgb" to hud.oppBarColorArgb,
-    "bfBarColorArgb" to hud.bfBarColorArgb,
-    "healthBarLengthScale" to hud.healthBarLengthScale.toDouble(),
-    "healthBarHeightScale" to hud.healthBarHeightScale.toDouble(),
-    "iconSizeScale" to hud.iconSizeScale.toDouble(),
-    "iconBopStrength" to hud.iconBopStrength.toDouble(),
-    "iconBopBeats" to hud.iconBopBeats,
-    "iconBopTiltDeg" to hud.iconBopTiltDeg.toDouble(),
-    "iconBopStyle" to hud.iconBopStyle.name,
-    "showScoreText" to hud.showScoreText,
-    "showTimeBar" to hud.showTimeBar,
-    "showRatingPopup" to hud.showRatingPopup,
-    "customHudTitle" to hud.customHudTitle.take(80),
-    "statsFontPreset" to hud.statsFontPreset.name,
-    "statsFontName" to (hud.statsFontName ?: ""),
-    "statsFontScale" to hud.statsFontScale.toDouble(),
-    "statsFontColorArgb" to hud.statsFontColorArgb,
-    "healthDrain" to mapOf(
-      "enabled" to hud.healthDrain.enabled,
-      "opponentDrainEnabled" to hud.healthDrain.opponentDrainEnabled,
-      "playerGainPerHit" to hud.healthDrain.playerGainPerHit.toDouble(),
-      "holdGainBonus" to hud.healthDrain.holdGainBonus.toDouble(),
-      "opponentDrainPerHit" to hud.healthDrain.opponentDrainPerHit.toDouble(),
-      "opponentDrainPerHold" to hud.healthDrain.opponentDrainPerHold.toDouble(),
-      "missPenalty" to hud.healthDrain.missPenalty.toDouble(),
-      "opponentDrainFloor" to hud.healthDrain.opponentDrainFloor.toDouble(),
-      "startingHealth" to hud.healthDrain.startingHealth.toDouble(),
-    ),
-  )
+  private fun encodeHudConfig(hud: CustomHudConfig, windowConfig: WindowConfig? = null): Map<String, Any?> = buildMap {
+    put("oppBarColorArgb", hud.oppBarColorArgb)
+    put("bfBarColorArgb", hud.bfBarColorArgb)
+    put("healthBarLengthScale", hud.healthBarLengthScale.toDouble())
+    put("healthBarHeightScale", hud.healthBarHeightScale.toDouble())
+    put("iconSizeScale", hud.iconSizeScale.toDouble())
+    put("iconBopStrength", hud.iconBopStrength.toDouble())
+    put("iconBopBeats", hud.iconBopBeats)
+    put("iconBopTiltDeg", hud.iconBopTiltDeg.toDouble())
+    put("iconBopStyle", hud.iconBopStyle.name)
+    put("showScoreText", hud.showScoreText)
+    put("showTimeBar", hud.showTimeBar)
+    put("showRatingPopup", hud.showRatingPopup)
+    put("ratingComboAnim", hud.ratingComboAnim.name)
+    put("customHudTitle", hud.customHudTitle.take(80))
+    put("statsFontPreset", hud.statsFontPreset.name)
+    put("statsFontName", hud.statsFontName ?: "")
+    put("statsFontScale", hud.statsFontScale.toDouble())
+    put("statsFontColorArgb", hud.statsFontColorArgb)
+    put(
+      "healthDrain",
+      mapOf(
+        "enabled" to hud.healthDrain.enabled,
+        "opponentDrainEnabled" to hud.healthDrain.opponentDrainEnabled,
+        "playerGainPerHit" to hud.healthDrain.playerGainPerHit.toDouble(),
+        "holdGainBonus" to hud.healthDrain.holdGainBonus.toDouble(),
+        "opponentDrainPerHit" to hud.healthDrain.opponentDrainPerHit.toDouble(),
+        "opponentDrainPerHold" to hud.healthDrain.opponentDrainPerHold.toDouble(),
+        "missPenalty" to hud.healthDrain.missPenalty.toDouble(),
+        "opponentDrainFloor" to hud.healthDrain.opponentDrainFloor.toDouble(),
+        "startingHealth" to hud.healthDrain.startingHealth.toDouble(),
+      ),
+    )
+    if (windowConfig != null) {
+      put(
+        "windowConfig",
+        mapOf(
+          "enabled" to windowConfig.enabled,
+          "title" to windowConfig.title.take(64),
+          "accentColorArgb" to windowConfig.accentColorArgb,
+          "bgColorArgb" to windowConfig.bgColorArgb,
+          "bgAlpha" to windowConfig.bgAlpha.toDouble(),
+          "baseX" to windowConfig.baseX.toDouble(),
+          "baseY" to windowConfig.baseY.toDouble(),
+          "baseWidthScale" to windowConfig.baseWidthScale.toDouble(),
+          "baseHeightScale" to windowConfig.baseHeightScale.toDouble(),
+          "cornerRadiusDp" to windowConfig.cornerRadiusDp.toDouble(),
+          "angleDeg" to windowConfig.angleDeg.toDouble(),
+          "alpha" to windowConfig.alpha.toDouble(),
+          "showTitleBar" to windowConfig.showTitleBar,
+          "showBorder" to windowConfig.showBorder,
+          "wallpaperPreset" to windowConfig.wallpaperPreset.name,
+          "wallpaperCustomColorArgb" to windowConfig.wallpaperCustomColorArgb,
+          "wallpaperDim" to windowConfig.wallpaperDim.toDouble(),
+          "wallpaperFitMode" to windowConfig.wallpaperFitMode.name,
+        ),
+      )
+    }
+  }
 
   @Suppress("UNCHECKED_CAST")
   private fun decodeWorkspaceDoc(doc: WorkspaceSaveDoc): WorkspaceSnapshot {
@@ -762,6 +849,13 @@ class FirestoreSyncRepository(
         mutualMirror = m["mutualMirror"] as? Boolean ?: false,
         scrollMode = scrollMode,
         middlescrollMode = middlescrollMode,
+        affectWindow = m["affectWindow"] as? Boolean ?: false,
+        winOffsetX = (m["winOffsetX"] as? Number)?.toFloat() ?: 0f,
+        winOffsetY = (m["winOffsetY"] as? Number)?.toFloat() ?: 0f,
+        winWidthScale = (m["winWidthScale"] as? Number)?.toFloat() ?: 1f,
+        winHeightScale = (m["winHeightScale"] as? Number)?.toFloat() ?: 1f,
+        winAngleDeg = (m["winAngleDeg"] as? Number)?.toFloat() ?: 0f,
+        winAlpha = (m["winAlpha"] as? Number)?.toFloat() ?: 1f,
       )
     }
 
@@ -782,6 +876,8 @@ class FirestoreSyncRepository(
     val bopStyle = IconBopStyle.entries.firstOrNull { it.name == bopStyleName } ?: IconBopStyle.PSYCH_TILT
     val fontPresetName = hm["statsFontPreset"] as? String ?: StatsFontPreset.DEFAULT_MONO.name
     val fontPreset = StatsFontPreset.entries.firstOrNull { it.name == fontPresetName } ?: StatsFontPreset.DEFAULT_MONO
+    val ratingAnimName = hm["ratingComboAnim"] as? String ?: RatingComboAnimStyle.CLASSIC_HOP.name
+    val ratingAnim = RatingComboAnimStyle.entries.firstOrNull { it.name == ratingAnimName } ?: RatingComboAnimStyle.CLASSIC_HOP
 
     val hud = CustomHudConfig(
       oppBarColorArgb = (hm["oppBarColorArgb"] as? Number)?.toInt() ?: 0xFFAF66CE.toInt(),
@@ -796,6 +892,7 @@ class FirestoreSyncRepository(
       showScoreText = hm["showScoreText"] as? Boolean ?: true,
       showTimeBar = hm["showTimeBar"] as? Boolean ?: true,
       showRatingPopup = hm["showRatingPopup"] as? Boolean ?: true,
+      ratingComboAnim = ratingAnim,
       customHudTitle = hm["customHudTitle"] as? String ?: "",
       healthDrain = healthDrain,
       statsFontPreset = fontPreset,
@@ -804,10 +901,41 @@ class FirestoreSyncRepository(
       statsFontColorArgb = (hm["statsFontColorArgb"] as? Number)?.toInt() ?: 0xFFFFFFFF.toInt(),
     )
 
+    val wcMap = hm["windowConfig"] as? Map<*, *>
+    val windowConfig = if (wcMap != null) {
+      val wpName = wcMap["wallpaperPreset"] as? String ?: WallpaperPreset.DARK_GRID.name
+      val wpPreset = WallpaperPreset.entries.firstOrNull { it.name == wpName } ?: WallpaperPreset.DARK_GRID
+      val wfName = wcMap["wallpaperFitMode"] as? String ?: WallpaperFitMode.COVER.name
+      val wfMode = WallpaperFitMode.entries.firstOrNull { it.name == wfName } ?: WallpaperFitMode.COVER
+      WindowConfig(
+        enabled = wcMap["enabled"] as? Boolean ?: false,
+        title = wcMap["title"] as? String ?: "FNF Stage Window",
+        accentColorArgb = (wcMap["accentColorArgb"] as? Number)?.toInt() ?: 0xFF00E5FF.toInt(),
+        bgColorArgb = (wcMap["bgColorArgb"] as? Number)?.toInt() ?: 0xFF10121E.toInt(),
+        bgAlpha = (wcMap["bgAlpha"] as? Number)?.toFloat() ?: 0.88f,
+        baseX = (wcMap["baseX"] as? Number)?.toFloat() ?: 0f,
+        baseY = (wcMap["baseY"] as? Number)?.toFloat() ?: 0f,
+        baseWidthScale = (wcMap["baseWidthScale"] as? Number)?.toFloat() ?: 0.78f,
+        baseHeightScale = (wcMap["baseHeightScale"] as? Number)?.toFloat() ?: 0.78f,
+        cornerRadiusDp = (wcMap["cornerRadiusDp"] as? Number)?.toFloat() ?: 16f,
+        angleDeg = (wcMap["angleDeg"] as? Number)?.toFloat() ?: 0f,
+        alpha = (wcMap["alpha"] as? Number)?.toFloat() ?: 1f,
+        showTitleBar = wcMap["showTitleBar"] as? Boolean ?: true,
+        showBorder = wcMap["showBorder"] as? Boolean ?: true,
+        wallpaperPreset = wpPreset,
+        wallpaperCustomColorArgb = (wcMap["wallpaperCustomColorArgb"] as? Number)?.toInt() ?: 0xFF14182E.toInt(),
+        wallpaperDim = (wcMap["wallpaperDim"] as? Number)?.toFloat() ?: 0.2f,
+        wallpaperFitMode = wfMode,
+      )
+    } else {
+      null
+    }
+
     return WorkspaceSnapshot(
       chart = chart,
       modchartEvents = modEvents,
       customHud = hud,
+      windowConfig = windowConfig,
     )
   }
 

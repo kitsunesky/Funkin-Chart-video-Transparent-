@@ -21,10 +21,12 @@ import com.example.data.SkinPackStorage
 import com.example.data.VSliceMetadata
 import com.example.data.WorkspaceSnapshot
 import com.example.export.ExportSettings
+import com.example.export.GifAlphaExporter
 import com.example.export.MovAlphaExporter
 import com.example.export.Mp4VideoExporter
 import com.example.export.PngSequenceZipExporter
 import com.example.export.WebmAlphaExporter
+import com.example.export.WebpAlphaExporter
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.modchart.ModchartEngine
 import com.example.model.ChartWorkspaceTab
@@ -42,10 +44,12 @@ import com.example.model.FnfNote
 import com.example.model.FnfSection
 import com.example.model.FnfSongEvent
 import com.example.model.ModchartEvent
+import com.example.model.Mp4BackgroundMode
 import com.example.model.NoteTypeOption
 import com.example.model.NoteskinEnginePreset
 import com.example.model.SparrowXmlParser
 import com.example.model.StatsFontPreset
+import com.example.model.WindowConfig
 import java.io.File
 import com.example.ui.components.ExportRangeMode
 import com.example.ui.components.ExportUiState
@@ -89,6 +93,9 @@ data class EditorUiState(
   val exportFps: Int = 30,
   val exportRangeMode: ExportRangeMode = ExportRangeMode.CURRENT_SECTION,
   val exportTargetEngine: FnfEngineFormat = FnfEngineFormat.PSYCH,
+  val mp4BackgroundMode: Mp4BackgroundMode = Mp4BackgroundMode.BLACK,
+  val mp4CustomColorArgb: Int = 0xFF14182E.toInt(),
+  val windowConfig: WindowConfig = WindowConfig(),
   val exportState: ExportUiState = ExportUiState.Idle,
   val customNoteskin: CustomNoteskin = CustomNoteskin(),
   val customSplash: CustomSplash = CustomSplash(),
@@ -1393,12 +1400,67 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
+  fun updateWindowConfig(transform: (WindowConfig) -> WindowConfig) {
+    _uiState.update { it.copy(windowConfig = transform(it.windowConfig)) }
+  }
+
+  fun resetWindowConfig() {
+    _uiState.update { state ->
+      state.copy(
+        windowConfig = WindowConfig(),
+        statusMessage = "Reset floating stage window and wallpaper",
+      )
+    }
+  }
+
+  fun loadWallpaperImage(uri: Uri) {
+    viewModelScope.launch {
+      val name = resolveDisplayName(uri) ?: "wallpaper.png"
+      val result = decodeArgbBitmap(uri)
+      result.fold(
+        onSuccess = { bitmap ->
+          val imgBmp = bitmap.asImageBitmap()
+          _uiState.update { state ->
+            state.copy(
+              windowConfig = state.windowConfig.copy(
+                enabled = true,
+                wallpaperBitmap = bitmap,
+                wallpaperImageName = name,
+                wallpaperImageBitmap = imgBmp,
+              ),
+              statusMessage = "Applied wallpaper: $name (${bitmap.width}x${bitmap.height})",
+            )
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(statusMessage = "Failed to load wallpaper: ${err.localizedMessage ?: "Invalid image"}")
+          }
+        },
+      )
+    }
+  }
+
+  fun clearWallpaperImage() {
+    _uiState.update { state ->
+      state.copy(
+        windowConfig = state.windowConfig.copy(
+          wallpaperBitmap = null,
+          wallpaperImageName = null,
+          wallpaperImageBitmap = null,
+        ),
+        statusMessage = "Cleared wallpaper image",
+      )
+    }
+  }
+
   fun exportWorkspaceSnapshot(): WorkspaceSnapshot {
     val state = _uiState.value
     return WorkspaceSnapshot(
       chart = state.chart,
       modchartEvents = state.modchartEvents,
       customHud = state.customHud,
+      windowConfig = state.windowConfig,
     )
   }
 
@@ -1434,10 +1496,16 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
         customTypeface = state.customHud.customTypeface,
         statsFontPath = state.customHud.statsFontPath,
       )
+      val restoredWindow = (snapshot.windowConfig ?: state.windowConfig).copy(
+        wallpaperBitmap = state.windowConfig.wallpaperBitmap,
+        wallpaperImageName = snapshot.windowConfig?.wallpaperImageName ?: state.windowConfig.wallpaperImageName,
+        wallpaperImageBitmap = state.windowConfig.wallpaperImageBitmap,
+      )
       state.copy(
         chart = snapshot.chart,
         modchartEvents = snapshot.modchartEvents,
         customHud = preservedHud,
+        windowConfig = restoredWindow,
         selectedSectionIndex = 0,
         selectedNoteId = null,
         selectedEventId = snapshot.modchartEvents.firstOrNull()?.id,
@@ -1492,6 +1560,19 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update { it.copy(exportTargetEngine = engine) }
   }
 
+  fun selectMp4BackgroundMode(mode: Mp4BackgroundMode) {
+    _uiState.update { it.copy(mp4BackgroundMode = mode) }
+  }
+
+  fun updateMp4CustomColor(argb: Int) {
+    _uiState.update {
+      it.copy(
+        mp4BackgroundMode = Mp4BackgroundMode.CUSTOM,
+        mp4CustomColorArgb = argb,
+      )
+    }
+  }
+
   private fun buildExportSettings(): ExportSettings {
     val state = _uiState.value
     val chart = state.chart
@@ -1505,6 +1586,10 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       }
       ExportRangeMode.FULL_SONG -> 0.0 to chart.totalDurationMs()
     }
+    val mp4Bg = when (state.mp4BackgroundMode) {
+      Mp4BackgroundMode.CUSTOM -> state.mp4CustomColorArgb
+      else -> state.mp4BackgroundMode.defaultArgb
+    }
     return ExportSettings(
       resolution = state.exportResolution,
       fps = state.exportFps,
@@ -1516,6 +1601,8 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
       showSplashes = state.showSplashes,
       showOpponent = state.showOpponent,
       showPlayer = state.showPlayer,
+      mp4BackgroundArgb = if (state.exportFormat == ExportFormat.MP4) mp4Bg else 0xFF000000.toInt(),
+      windowConfig = state.windowConfig,
     )
   }
 
@@ -1692,6 +1779,94 @@ class ChartEditorViewModel(application: Application) : AndroidViewModel(applicat
           it.copy(
             exportState = ExportUiState.Error(
               "MP4 export failed: ${t.localizedMessage ?: "Encoder error"}"
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun exportGifToUri(uri: Uri) {
+    pausePlayback()
+    val state = _uiState.value
+    val settings = buildExportSettings()
+    exportJob?.cancel()
+    exportJob = viewModelScope.launch {
+      _uiState.update { it.copy(exportState = ExportUiState.Exporting(0f, "Starting transparent GIF render...")) }
+      try {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+          val out = app.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination GIF file.")
+          out.use { stream ->
+            GifAlphaExporter.export(
+              outputStream = stream,
+              chart = state.chart,
+              events = state.modchartEvents,
+              settings = settings,
+              noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
+              onProgress = { progress, label ->
+                _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
+              },
+            )
+          }
+        }
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Success("Transparent GIF89a saved successfully."))
+        }
+      } catch (_: CancellationException) {
+        _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+      } catch (t: Throwable) {
+        _uiState.update {
+          it.copy(
+            exportState = ExportUiState.Error(
+              "GIF export failed: ${t.localizedMessage ?: "Encoder error"}"
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun exportWebpToUri(uri: Uri) {
+    pausePlayback()
+    val state = _uiState.value
+    val settings = buildExportSettings()
+    exportJob?.cancel()
+    exportJob = viewModelScope.launch {
+      _uiState.update { it.copy(exportState = ExportUiState.Exporting(0f, "Starting transparent WebP render...")) }
+      try {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+          val out = app.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination WebP file.")
+          out.use { stream ->
+            WebpAlphaExporter.export(
+              outputStream = stream,
+              chart = state.chart,
+              events = state.modchartEvents,
+              settings = settings,
+              noteskin = state.customNoteskin,
+              customSplash = state.customSplash,
+              customHud = state.customHud,
+              onProgress = { progress, label ->
+                _uiState.update { it.copy(exportState = ExportUiState.Exporting(progress, label)) }
+              },
+            )
+          }
+        }
+        _uiState.update {
+          it.copy(exportState = ExportUiState.Success("Transparent Animated WebP saved successfully."))
+        }
+      } catch (_: CancellationException) {
+        _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+      } catch (t: Throwable) {
+        _uiState.update {
+          it.copy(
+            exportState = ExportUiState.Error(
+              "WebP export failed: ${t.localizedMessage ?: "Encoder error"}"
             )
           )
         }

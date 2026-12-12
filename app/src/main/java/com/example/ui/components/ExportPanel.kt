@@ -34,9 +34,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import com.example.model.ExportFormat
 import com.example.model.ExportResolution
 import com.example.model.FnfEngineFormat
+import com.example.model.Mp4BackgroundMode
 import com.example.ui.theme.FnfBackground
 import com.example.ui.theme.FnfBorder
 import com.example.ui.theme.FnfCyan
@@ -47,6 +60,9 @@ import com.example.ui.theme.FnfSurface
 import com.example.ui.theme.FnfSurfaceVariant
 import com.example.ui.theme.FnfTextMuted
 import com.example.ui.theme.FnfTextPrimary
+import com.example.ui.theme.FnfYellow
+import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class ExportRangeMode(val label: String) {
   CURRENT_SECTION("Current Section"),
@@ -67,6 +83,8 @@ fun ExportPanel(
   fps: Int,
   rangeMode: ExportRangeMode,
   targetEngine: FnfEngineFormat,
+  mp4BackgroundMode: Mp4BackgroundMode,
+  mp4CustomColorArgb: Int,
   showOpponent: Boolean,
   showPlayer: Boolean,
   downscroll: Boolean,
@@ -79,6 +97,8 @@ fun ExportPanel(
   onSelectFps: (Int) -> Unit,
   onSelectRangeMode: (ExportRangeMode) -> Unit,
   onSelectTargetEngine: (FnfEngineFormat) -> Unit,
+  onSelectMp4BackgroundMode: (Mp4BackgroundMode) -> Unit,
+  onUpdateMp4CustomColor: (Int) -> Unit,
   onToggleOpponent: (Boolean) -> Unit,
   onTogglePlayer: (Boolean) -> Unit,
   onToggleDownscroll: (Boolean) -> Unit,
@@ -131,7 +151,9 @@ fun ExportPanel(
     Text(
       text = when (format) {
         ExportFormat.MOV_ALPHA -> "QuickTime .mov (32-bit RGBA PNG) preserves full alpha transparency."
-        ExportFormat.MP4 -> "Standard H.264 .mp4 on solid black (#000000) for universal playback or Screen/Luma blend."
+        ExportFormat.GIF_ALPHA -> "Animated transparent .gif (GIF89a) with binary alpha transparency for stickers & web."
+        ExportFormat.WEBP_ALPHA -> "Animated lossless .webp with 8-bit alpha channel for crisp transparent playback."
+        ExportFormat.MP4 -> "Standard H.264 .mp4 on Black, Green Screen, Blue Screen, or Custom Color backdrop."
         ExportFormat.WEBM_ALPHA -> "VP8 WebM with embedded alpha plane for web and mobile overlays."
         ExportFormat.PNG_ZIP -> "Lossless 32-bit RGBA PNG frame sequence packaged in ZIP."
         ExportFormat.BOTH -> "Downloads WebM Alpha video followed by lossless PNG sequence ZIP."
@@ -139,6 +161,101 @@ fun ExportPanel(
       style = MaterialTheme.typography.labelSmall,
       color = FnfTextMuted,
     )
+
+    // Screen Background Controls: ONLY available for MP4 format
+    if (format == ExportFormat.MP4) {
+      Surface(
+        color = FnfSurfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, FnfCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+          .testTag("mp4_screen_color_card"),
+      ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "MP4 CHROMA / SCREEN BACKGROUND (MP4 ONLY)",
+            style = MaterialTheme.typography.labelSmall,
+            color = FnfYellow,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Mp4BackgroundMode.entries.forEach { bgMode ->
+              val swatchArgb = if (bgMode == Mp4BackgroundMode.CUSTOM) mp4CustomColorArgb else bgMode.defaultArgb
+              FilterChip(
+                selected = mp4BackgroundMode == bgMode,
+                onClick = { if (!isBusy) onSelectMp4BackgroundMode(bgMode) },
+                leadingIcon = {
+                  Box(
+                    modifier = Modifier
+                      .size(12.dp)
+                      .background(Color(swatchArgb), RoundedCornerShape(2.dp))
+                      .border(1.dp, FnfTextPrimary, RoundedCornerShape(2.dp)),
+                  )
+                },
+                label = { Text(bgMode.label, style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = FnfCyan,
+                  selectedLabelColor = FnfBackground,
+                ),
+                modifier = Modifier.testTag("mp4_bg_mode_${bgMode.name.lowercase()}"),
+              )
+            }
+          }
+
+          if (mp4BackgroundMode == Mp4BackgroundMode.CUSTOM) {
+            val r = (mp4CustomColorArgb ushr 16) and 0xFF
+            val g = (mp4CustomColorArgb ushr 8) and 0xFF
+            val b = mp4CustomColorArgb and 0xFF
+            val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+            var hexInput by remember(mp4CustomColorArgb) { mutableStateOf(hex) }
+            LaunchedEffect(hex) { hexInput = hex }
+
+            OutlinedTextField(
+              value = hexInput,
+              onValueChange = { raw ->
+                hexInput = raw
+                val clean = raw.trim().removePrefix("#").uppercase(Locale.US)
+                if (clean.length == 6 && clean.all { it in '0'..'9' || it in 'A'..'F' }) {
+                  clean.toIntOrNull(16)?.let { rgb ->
+                    onUpdateMp4CustomColor((0xFF shl 24) or rgb)
+                  }
+                }
+              },
+              label = { Text("Custom Screen Hex (#RRGGBB)") },
+              singleLine = true,
+              leadingIcon = {
+                Box(
+                  modifier = Modifier
+                    .size(18.dp)
+                    .background(Color(mp4CustomColorArgb), RoundedCornerShape(4.dp))
+                    .border(1.dp, FnfTextPrimary, RoundedCornerShape(4.dp)),
+                )
+              },
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = FnfCyan,
+                unfocusedBorderColor = FnfBorder,
+                focusedTextColor = FnfTextPrimary,
+                unfocusedTextColor = FnfTextPrimary,
+              ),
+              modifier = Modifier.fillMaxWidth().testTag("mp4_custom_color_hex_input"),
+            )
+
+            Mp4ChannelSlider("R", r, Color(0xFFFF4D6D)) { nr ->
+              onUpdateMp4CustomColor((0xFF shl 24) or (nr shl 16) or (g shl 8) or b)
+            }
+            Mp4ChannelSlider("G", g, Color(0xFF42F56C)) { ng ->
+              onUpdateMp4CustomColor((0xFF shl 24) or (r shl 16) or (ng shl 8) or b)
+            }
+            Mp4ChannelSlider("B", b, Color(0xFF31B0D1)) { nb ->
+              onUpdateMp4CustomColor((0xFF shl 24) or (r shl 16) or (g shl 8) or nb)
+            }
+          }
+        }
+      }
+    }
 
     // Resolution & FPS
     Text("Resolution", style = MaterialTheme.typography.labelSmall, color = FnfTextMuted)
@@ -378,5 +495,37 @@ fun ExportPanel(
         Text("Download V-Slice -metadata.json", style = MaterialTheme.typography.labelMedium)
       }
     }
+  }
+}
+
+@Composable
+private fun Mp4ChannelSlider(
+  label: String,
+  value: Int,
+  tint: Color,
+  onChange: (Int) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = "$label ${value.toString().padStart(3, ' ')}",
+      style = MaterialTheme.typography.labelSmall,
+      color = FnfTextMuted,
+      modifier = Modifier.width(42.dp),
+    )
+    Slider(
+      value = value.toFloat(),
+      onValueChange = { onChange(it.roundToInt().coerceIn(0, 255)) },
+      valueRange = 0f..255f,
+      colors = SliderDefaults.colors(
+        thumbColor = tint,
+        activeTrackColor = tint,
+        inactiveTrackColor = FnfBackground,
+      ),
+      modifier = Modifier.weight(1f).height(24.dp),
+    )
   }
 }

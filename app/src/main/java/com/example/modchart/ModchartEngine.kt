@@ -131,6 +131,113 @@ object ModchartEngine {
     )
   }
 
+  data class WindowModTransform(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val widthScale: Float = 1f,
+    val heightScale: Float = 1f,
+    val angleDeg: Float = 0f,
+    val alpha: Float = 1f,
+  )
+
+  fun evaluateWindowTransform(
+    currentStep: Double,
+    events: List<ModchartEvent>,
+  ): WindowModTransform {
+    val stepFloat = currentStep.toFloat()
+    val winEvents = events.filter { it.affectWindow }
+    if (winEvents.isEmpty()) return WindowModTransform()
+
+    var kfX = 0f
+    var kfY = 0f
+    var kfW = 1f
+    var kfH = 1f
+    var kfAngle = 0f
+    var kfAlpha = 1f
+
+    val keyframeEvents = winEvents
+      .filter { it.behavior == ModchartBehavior.KEYFRAME_EASE || it.behavior == ModchartBehavior.STEP_INSTANT }
+      .sortedWith(compareBy<ModchartEvent> { it.startStep }.thenBy { it.endStep })
+
+    for (kf in keyframeEvents) {
+      if (stepFloat < kf.startStep) break
+      val span = (kf.endStep - kf.startStep).coerceAtLeast(0.01f)
+      if (kf.behavior == ModchartBehavior.STEP_INSTANT || stepFloat >= kf.endStep) {
+        kfX = kf.winOffsetX
+        kfY = kf.winOffsetY
+        kfW = kf.winWidthScale
+        kfH = kf.winHeightScale
+        kfAngle = kf.winAngleDeg
+        kfAlpha = kf.winAlpha
+      } else {
+        val rawT = ((stepFloat - kf.startStep) / span).coerceIn(0f, 1f)
+        val e = applyEasing(kf.easing, rawT)
+        kfX = lerp(kfX, kf.winOffsetX, e)
+        kfY = lerp(kfY, kf.winOffsetY, e)
+        kfW = lerp(kfW, kf.winWidthScale, e)
+        kfH = lerp(kfH, kf.winHeightScale, e)
+        kfAngle = lerp(kfAngle, kf.winAngleDeg, e)
+        kfAlpha = lerp(kfAlpha, kf.winAlpha, e)
+      }
+    }
+
+    var addX = 0f
+    var addY = 0f
+    var multW = 1f
+    var multH = 1f
+    var addAngle = 0f
+    var multAlpha = 1f
+
+    for (ev in winEvents) {
+      if (ev.behavior == ModchartBehavior.KEYFRAME_EASE || ev.behavior == ModchartBehavior.STEP_INSTANT) continue
+      val span = (ev.endStep - ev.startStep).coerceAtLeast(0.25f)
+      val weight = when (ev.behavior) {
+        ModchartBehavior.TWEEN_HOLD -> when {
+          stepFloat < ev.startStep -> 0f
+          stepFloat >= ev.endStep -> 1f
+          else -> applyEasing(ev.easing, (stepFloat - ev.startStep) / span)
+        }
+        ModchartBehavior.ACTIVE_WINDOW -> {
+          if (stepFloat < ev.startStep || stepFloat > ev.endStep) 0f
+          else {
+            val localT = ((stepFloat - ev.startStep) / span).coerceIn(0f, 1f)
+            when {
+              localT < 0.15f -> applyEasing(ev.easing, localT / 0.15f)
+              localT > 0.85f -> applyEasing(ev.easing, (1f - localT) / 0.15f)
+              else -> 1f
+            }
+          }
+        }
+        ModchartBehavior.PING_PONG -> {
+          if (stepFloat < ev.startStep || stepFloat > ev.endStep) 0f
+          else {
+            val half = span / 2f
+            val dist = stepFloat - ev.startStep
+            if (dist <= half) applyEasing(ev.easing, dist / half)
+            else applyEasing(ev.easing, 1f - ((dist - half) / half))
+          }
+        }
+        else -> 0f
+      }
+      if (weight <= 0.0001f) continue
+      addX += ev.winOffsetX * weight
+      addY += ev.winOffsetY * weight
+      multW *= (1f + (ev.winWidthScale - 1f) * weight)
+      multH *= (1f + (ev.winHeightScale - 1f) * weight)
+      addAngle += ev.winAngleDeg * weight
+      multAlpha *= (1f + (ev.winAlpha - 1f) * weight)
+    }
+
+    return WindowModTransform(
+      offsetX = kfX + addX,
+      offsetY = kfY + addY,
+      widthScale = (kfW * multW).coerceIn(0.18f, 2.2f),
+      heightScale = (kfH * multH).coerceIn(0.18f, 2.2f),
+      angleDeg = kfAngle + addAngle,
+      alpha = (kfAlpha * multAlpha).coerceIn(0f, 1f),
+    )
+  }
+
   fun evaluateLaneTransform(
     lane: Int,
     timeMs: Double,
@@ -612,6 +719,92 @@ object ModchartEngine {
           offsetX = 576f,
           angleDeg = 180f,
         )
+      "Window Orbit" ->
+        ModchartEvent(
+          name = "Window Orbit",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.SINE_IN_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          affectWindow = true,
+          winOffsetX = 180f,
+          winOffsetY = -80f,
+          winWidthScale = 0.85f,
+          winHeightScale = 0.85f,
+          winAngleDeg = 8f,
+        )
+      "Window Squeeze Resize" ->
+        ModchartEvent(
+          name = "Window Squeeze Resize",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.ELASTIC_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          affectWindow = true,
+          winWidthScale = 1.24f,
+          winHeightScale = 0.68f,
+        )
+      "Window Shake Pop" ->
+        ModchartEvent(
+          name = "Window Shake Pop",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 8f,
+          easing = ModchartEasing.BACK_OUT,
+          behavior = ModchartBehavior.PING_PONG,
+          affectWindow = true,
+          winOffsetX = -60f,
+          winOffsetY = -45f,
+          winWidthScale = 1.15f,
+          winHeightScale = 1.15f,
+          winAngleDeg = -6f,
+        )
+      "Window Spin Shrink" ->
+        ModchartEvent(
+          name = "Window Spin Shrink",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 16f,
+          easing = ModchartEasing.BACK_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          affectWindow = true,
+          winWidthScale = 0.55f,
+          winHeightScale = 0.55f,
+          winAngleDeg = 360f,
+        )
+      "Window Corner Minimize" ->
+        ModchartEvent(
+          name = "Window Corner Minimize",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 12f,
+          easing = ModchartEasing.CUBIC_IN_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          affectWindow = true,
+          winOffsetX = 340f,
+          winOffsetY = 175f,
+          winWidthScale = 0.48f,
+          winHeightScale = 0.48f,
+          winAlpha = 0.9f,
+        )
+      "Window Center Reset" ->
+        ModchartEvent(
+          name = "Window Center Reset",
+          target = ModchartTarget.ALL,
+          startStep = safeStart,
+          endStep = safeStart + 8f,
+          easing = ModchartEasing.QUAD_OUT,
+          behavior = ModchartBehavior.KEYFRAME_EASE,
+          affectWindow = true,
+          winOffsetX = 0f,
+          winOffsetY = 0f,
+          winWidthScale = 1f,
+          winHeightScale = 1f,
+          winAngleDeg = 0f,
+          winAlpha = 1f,
+        )
       else ->
         ModchartEvent(
           name = "Bounce Shift",
@@ -628,6 +821,12 @@ object ModchartEngine {
   val presetNames = listOf(
     "Keyframe Slide",
     "Reset All",
+    "Window Orbit",
+    "Window Squeeze Resize",
+    "Window Shake Pop",
+    "Window Spin Shrink",
+    "Window Corner Minimize",
+    "Window Center Reset",
     "Mutual Mirror Squeeze",
     "Mutual Orbit Swap",
     "To Downscroll",

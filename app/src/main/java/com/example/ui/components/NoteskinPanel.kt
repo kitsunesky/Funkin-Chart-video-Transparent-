@@ -527,6 +527,7 @@ fun NoteskinPanel(
       onPickRatingXml = onPickRatingXml,
       onToggleRatingPopupEnabled = onToggleRatingPopupEnabled,
       onClearRatingPopup = onClearRatingPopup,
+      onUpdateHudConfig = onUpdateHudConfig,
     )
 
     val ratingImg = ratingPopup.imageBitmap

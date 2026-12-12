@@ -38,6 +38,7 @@ data class AccountUiState(
   val sessionPlainCode: String? = null,
   val isCloudConnected: Boolean = false,
   val isBusy: Boolean = false,
+  val codeGenCooldownMsRemaining: Long = 0L,
   val statusMessage: String? = null,
   val errorMessage: String? = null,
 )
@@ -55,6 +56,7 @@ class CloudAccountViewModel(
     AccountUiState(
       showChangelog = !repository.isChangelogDismissedLocally(),
       isCloudConnected = initialUid.isNotBlank(),
+      codeGenCooldownMsRemaining = repository.remainingCodeGenCooldownMs(),
     )
   )
   val uiState: StateFlow<AccountUiState> = _uiState.asStateFlow()
@@ -156,8 +158,19 @@ class CloudAccountViewModel(
     }
   }
 
+  fun refreshCodeCooldown() {
+    _uiState.update { it.copy(codeGenCooldownMsRemaining = repository.remainingCodeGenCooldownMs()) }
+  }
+
   fun openAccountDialog() {
-    _uiState.update { it.copy(showAccountDialog = true, errorMessage = null, statusMessage = null) }
+    _uiState.update {
+      it.copy(
+        showAccountDialog = true,
+        codeGenCooldownMsRemaining = repository.remainingCodeGenCooldownMs(),
+        errorMessage = null,
+        statusMessage = null,
+      )
+    }
   }
 
   fun closeAccountDialog() {
@@ -182,6 +195,7 @@ class CloudAccountViewModel(
             it.copy(
               isBusy = false,
               sessionPlainCode = generatedCode,
+              codeGenCooldownMsRemaining = repository.remainingCodeGenCooldownMs(),
               statusMessage = "Account code created and current setup saved$cloudNote. Do not share this code!",
             )
           }
@@ -191,6 +205,7 @@ class CloudAccountViewModel(
           _uiState.update {
             it.copy(
               isBusy = false,
+              codeGenCooldownMsRemaining = repository.remainingCodeGenCooldownMs(),
               errorMessage = err.localizedMessage ?: "Failed to create access code",
             )
           }

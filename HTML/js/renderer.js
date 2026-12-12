@@ -93,7 +93,7 @@
     ctx.restore();
   }
 
-  function drawIndividualSprite(ctx, img, cx, cy, targetHeight, alpha) {
+  function drawIndividualSprite(ctx, img, cx, cy, targetHeight, alpha, angleDeg, scaleX, scaleY) {
     if (!img) return;
     var w = Math.max(1, img.width);
     var h = Math.max(1, img.height);
@@ -102,7 +102,12 @@
     var drawW = drawH * aspect;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha != null ? alpha : 1));
-    ctx.drawImage(img, 0, 0, w, h, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    ctx.translate(cx, cy);
+    if (angleDeg) ctx.rotate((angleDeg * Math.PI) / 180);
+    if ((scaleX != null && scaleX !== 1) || (scaleY != null && scaleY !== 1)) {
+      ctx.scale(scaleX != null ? scaleX : 1, scaleY != null ? scaleY : 1);
+    }
+    ctx.drawImage(img, 0, 0, w, h, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
   }
 
@@ -375,10 +380,6 @@
         shakeX += Math.sin(timeMs * 0.09) * amp * dec;
         shakeY += Math.cos(timeMs * 0.11) * amp * dec;
       }
-      if (dt <= 950) {
-        var extra = [ev.value1, ev.value2].filter(Boolean).join(" / ");
-        bannerText = extra ? ev.eventName.toUpperCase() + ": " + extra : ev.eventName.toUpperCase();
-      }
     }
 
     return {
@@ -386,7 +387,7 @@
       shakeX: shakeX,
       shakeY: shakeY,
       flashAlpha: Math.max(0, Math.min(0.85, flashAlpha)),
-      bannerText: bannerText,
+      bannerText: null,
       hiddenNoteLanes: hiddenNoteLanes,
       laneNoteAlpha: laneNoteAlpha,
       oppIconOverride: oppIconOverride,
@@ -476,11 +477,317 @@
     return "ui-monospace, SFMono-Regular, Consolas, monospace";
   }
 
+  function easeWindowToken(token, t) {
+    var u = Math.max(0, Math.min(1, t));
+    var k = String(token || "sine").trim().toLowerCase();
+    if (k.indexOf("linear") >= 0) return u;
+    if (k.indexOf("back") >= 0) {
+      var c1 = 1.70158;
+      var c3 = c1 + 1;
+      return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+    }
+    if (k.indexOf("elastic") >= 0) {
+      if (u === 0 || u === 1) return u;
+      return Math.pow(2, -10 * u) * Math.sin((u * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+    }
+    if (k.indexOf("bounce") >= 0) {
+      var n1 = 7.5625;
+      var d1 = 2.75;
+      var x = u;
+      if (x < 1 / d1) return n1 * x * x;
+      if (x < 2 / d1) { x -= 1.5 / d1; return n1 * x * x + 0.75; }
+      if (x < 2.5 / d1) { x -= 2.25 / d1; return n1 * x * x + 0.9375; }
+      x -= 2.625 / d1;
+      return n1 * x * x + 0.984375;
+    }
+    if (k.indexOf("quad") >= 0) return 1 - (1 - u) * (1 - u);
+    return -(Math.cos(Math.PI * u) - 1) / 2;
+  }
+
+  function parsePairNumbers(raw, defA, defB) {
+    var parts = String(raw || "").split(/[,\s/]+/).filter(Boolean);
+    var a = parts.length > 0 ? parseFloat(parts[0]) : NaN;
+    var b = parts.length > 1 ? parseFloat(parts[1]) : NaN;
+    return [isNaN(a) ? defA : a, isNaN(b) ? defB : b];
+  }
+
+  function parseDurationAndEase(raw) {
+    var parts = String(raw || "").split(/[,\s/]+/).filter(Boolean);
+    var dur = parts.length > 0 ? parseFloat(parts[0]) : 0.45;
+    if (isNaN(dur)) dur = 0.45;
+    var ease = parts.length > 1 ? parts[1] : "sine";
+    return { durMs: Math.max(0, Math.min(8000, dur * 1000)), ease: ease };
+  }
+
+  function evaluateWindowState(chart, modEvents, timeMs, currentStep, windowConfig) {
+    var wc = windowConfig || {};
+    var normX = wc.normX != null ? wc.normX : 0.5;
+    var normY = wc.normY != null ? wc.normY : 0.5;
+    var wScale = wc.widthScale != null ? wc.widthScale : 0.82;
+    var hScale = wc.heightScale != null ? wc.heightScale : 0.82;
+    var angleDeg = wc.angleDeg != null ? wc.angleDeg : 0;
+    var alpha = wc.alpha != null ? wc.alpha : 1.0;
+
+    var songEvents = (chart && chart.events ? chart.events : []).slice().sort(function (a, b) {
+      return a.timeMs - b.timeMs;
+    });
+    for (var i = 0; i < songEvents.length; i++) {
+      var ev = songEvents[i];
+      if (timeMs < ev.timeMs) break;
+      var k = String(ev.eventName || "").trim().toLowerCase();
+      if (k === "move window" || k === "window move" || k === "win move") {
+        var xy = parsePairNumbers(ev.value1, normX, normY);
+        var tx = Math.abs(xy[0]) > 1.5 ? 0.5 + xy[0] / 1280 : xy[0];
+        var ty = Math.abs(xy[1]) > 1.5 ? 0.5 + xy[1] / 720 : xy[1];
+        var metaM = parseDurationAndEase(ev.value2);
+        var tM = metaM.durMs <= 1 ? 1 : easeWindowToken(metaM.ease, (timeMs - ev.timeMs) / metaM.durMs);
+        normX = normX + (Math.max(-0.5, Math.min(1.5, tx)) - normX) * tM;
+        normY = normY + (Math.max(-0.5, Math.min(1.5, ty)) - normY) * tM;
+      } else if (k === "resize window" || k === "window resize" || k === "win resize") {
+        var wh = parsePairNumbers(ev.value1, wScale, hScale);
+        var tw = Math.abs(wh[0]) > 3 ? wh[0] / 1280 : wh[0];
+        var th = Math.abs(wh[1]) > 3 ? wh[1] / 720 : wh[1];
+        var metaR = parseDurationAndEase(ev.value2);
+        var tR = metaR.durMs <= 1 ? 1 : easeWindowToken(metaR.ease, (timeMs - ev.timeMs) / metaR.durMs);
+        wScale = wScale + (Math.max(0.15, Math.min(2.0, tw)) - wScale) * tR;
+        hScale = hScale + (Math.max(0.15, Math.min(2.0, th)) - hScale) * tR;
+      }
+    }
+
+    if (FC.evaluateWindowTransform) {
+      var modWin = FC.evaluateWindowTransform(currentStep, modEvents);
+      normX += modWin.offsetX / 1280;
+      normY += modWin.offsetY / 720;
+      wScale = Math.max(0.15, Math.min(2.2, wScale * modWin.widthScale));
+      hScale = Math.max(0.15, Math.min(2.2, hScale * modWin.heightScale));
+      angleDeg += modWin.angleDeg;
+      alpha = Math.max(0, Math.min(1, alpha * modWin.alpha));
+    }
+
+    return {
+      normX: normX,
+      normY: normY,
+      widthScale: wScale,
+      heightScale: hScale,
+      angleDeg: angleDeg,
+      alpha: alpha
+    };
+  }
+
+  function evaluateRatingComboMotion(style, ageMs, unitScale, digitIndex) {
+    var dur = 520;
+    var p = Math.max(0, Math.min(1, ageMs / dur));
+    var fadeAlpha = Math.max(0, Math.min(1, 1 - Math.max(0, p - 0.55) / 0.45));
+    var secT = ageMs / 1000;
+    var stag = digitIndex < 0 ? 0 : (digitIndex + 1) * 0.05;
+    var sp = Math.max(0, Math.min(1, p - stag * 0.35));
+    var dx = 0;
+    var dy = 0;
+    var scaleX = 1;
+    var scaleY = 1;
+    var angleDeg = 0;
+
+    switch (style) {
+      case "ELASTIC_POP": {
+        var pop = sp < 0.25 ? 1.48 - 0.48 * Math.sin((sp / 0.25) * (Math.PI / 2)) : 1.0;
+        dy = -26 * sp * unitScale;
+        scaleX = pop;
+        scaleY = pop;
+        break;
+      }
+      case "SWIRL_SPIRAL": {
+        var rad = (1 - sp) * 32 * unitScale;
+        var ang = p * Math.PI * 2 + (digitIndex < 0 ? 0 : digitIndex * 0.65);
+        dx = Math.cos(ang) * rad;
+        dy = Math.sin(ang) * rad - sp * 18 * unitScale;
+        angleDeg = (1 - sp) * (digitIndex < 0 ? -18 : 22);
+        scaleX = 0.85 + 0.2 * sp;
+        scaleY = 0.85 + 0.2 * sp;
+        break;
+      }
+      case "SHAKE_SLAM": {
+        var amp = Math.max(0, 1 - p * 2.2) * 14 * unitScale;
+        dx = Math.sin(ageMs * 0.14 + digitIndex * 1.4) * amp;
+        dy = Math.cos(ageMs * 0.17 + digitIndex) * amp * 0.5;
+        var slam = p < 0.14 ? 1.35 - (p / 0.14) * 0.35 : 1.0;
+        scaleX = slam;
+        scaleY = slam;
+        angleDeg = Math.sin(ageMs * 0.11) * (1 - p) * 12;
+        break;
+      }
+      case "FLOAT_DRIFT": {
+        dx = Math.sin(p * Math.PI * 2 + digitIndex * 0.7) * 18 * unitScale;
+        dy = -64 * p * unitScale;
+        angleDeg = Math.sin(p * Math.PI * 2) * 6;
+        break;
+      }
+      case "ZOOM_SNAP": {
+        var z = p < 0.18 ? 0.35 + (p / 0.18) * 0.85 : 1.2 - 0.2 * ((p - 0.18) / 0.82);
+        scaleX = z;
+        scaleY = z;
+        dy = -14 * p * unitScale;
+        break;
+      }
+      case "WAVE_CASCADE": {
+        var wavePhase = ageMs * 0.015 + (digitIndex < 0 ? 0 : digitIndex * 0.9);
+        dy = (-22 * sp + Math.sin(wavePhase) * 16) * unitScale;
+        dx = Math.cos(wavePhase * 0.7) * 6 * unitScale;
+        angleDeg = Math.sin(wavePhase) * 10;
+        break;
+      }
+      case "FLIP_SPIN": {
+        var spinP = Math.min(1, p * 2.4);
+        scaleX = Math.max(0.18, Math.abs(Math.cos(spinP * Math.PI)));
+        scaleY = 1.0 + 0.15 * Math.sin(spinP * Math.PI);
+        dy = -24 * p * unitScale;
+        angleDeg = digitIndex >= 0 ? Math.sin(spinP * Math.PI) * 14 : 0;
+        break;
+      }
+      case "GRAVITY_ARC": {
+        var side = digitIndex < 0 ? -1 : (digitIndex % 2 === 0 ? 1 : -1);
+        dx = side * (32 + Math.max(0, digitIndex) * 10) * secT * unitScale;
+        dy = (-240 * secT + 580 * secT * secT) * unitScale;
+        angleDeg = side * secT * 36;
+        break;
+      }
+      case "GLITCH_JITTER": {
+        var tick = Math.floor(ageMs / 42);
+        var j = Math.sin((tick + 1) * 91.7 + digitIndex * 17.3);
+        dx = j * 14 * unitScale;
+        dy = Math.cos((tick + 1) * 47.2 + digitIndex) * 7 * unitScale;
+        scaleX = tick % 3 === 0 ? 1.18 : 0.94;
+        scaleY = tick % 3 === 0 ? 0.86 : 1.06;
+        break;
+      }
+      case "SLIDE_LEFT": {
+        var inP = Math.min(1, p / 0.22);
+        var easeOut = 1 - Math.pow(1 - inP, 3);
+        dx = ((1 - easeOut) * 95 - p * 26) * unitScale;
+        dy = -10 * p * unitScale;
+        break;
+      }
+      case "BOUNCE_DROP": {
+        var groundY = 14 * unitScale;
+        var dropT = Math.min(1, (p + stag * 0.2) * 1.45);
+        var bVal = Math.abs(Math.cos(dropT * Math.PI * 2.5)) * (1 - dropT);
+        dy = groundY - bVal * 72 * unitScale;
+        scaleY = bVal < 0.08 ? 0.88 : 1.0;
+        scaleX = bVal < 0.08 ? 1.12 : 1.0;
+        break;
+      }
+      default: {
+        // CLASSIC_HOP
+        dy = (-165 * secT + 310 * secT * secT) * unitScale;
+        break;
+      }
+    }
+
+    return { dx: dx, dy: dy, scaleX: scaleX, scaleY: scaleY, angleDeg: angleDeg, alpha: fadeAlpha };
+  }
+
+  function hexToRgba(hex, alpha) {
+    var clean = String(hex || "#121420").replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var n = parseInt(clean, 16);
+    if (isNaN(n)) return "rgba(18,20,32," + alpha + ")";
+    var r = (n >> 16) & 255;
+    var g = (n >> 8) & 255;
+    var b = n & 255;
+    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+  }
+
+  function drawWallpaperBackdrop(ctx, width, height, unitScale, windowConfig) {
+    var wc = windowConfig || {};
+    var preset = wc.wallpaperPreset || "TRANSPARENT";
+    var wpImg = wc.wallpaperImage || null;
+
+    if (wpImg) {
+      var fit = wc.wallpaperFit || "COVER";
+      var iw = Math.max(1, wpImg.naturalWidth || wpImg.width);
+      var ih = Math.max(1, wpImg.naturalHeight || wpImg.height);
+      ctx.save();
+      if (fit === "TILE") {
+        var pat = ctx.createPattern(wpImg, "repeat");
+        if (pat) {
+          ctx.fillStyle = pat;
+          ctx.fillRect(0, 0, width, height);
+        }
+      } else {
+        var scale = fit === "CONTAIN" ? Math.min(width / iw, height / ih) : Math.max(width / iw, height / ih);
+        var dw = iw * scale;
+        var dh = ih * scale;
+        ctx.drawImage(wpImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+      }
+      ctx.restore();
+    } else if (preset === "DARK_GRID") {
+      ctx.fillStyle = "#10121E";
+      ctx.fillRect(0, 0, width, height);
+      var step = Math.max(16, 48 * unitScale);
+      ctx.save();
+      ctx.strokeStyle = "rgba(0,229,255,0.14)";
+      ctx.lineWidth = Math.max(1, 1.5 * unitScale);
+      for (var gx = 0; gx <= width; gx += step) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, height); ctx.stroke();
+      }
+      for (var gy = 0; gy <= height; gy += step) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(width, gy); ctx.stroke();
+      }
+      ctx.restore();
+    } else if (preset === "SYNTHWAVE_SUNSET") {
+      var sg = ctx.createLinearGradient(0, 0, 0, height);
+      sg.addColorStop(0, "#1A0736");
+      sg.addColorStop(0.55, "#5B135E");
+      sg.addColorStop(1, "#FF2A7A");
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, 0, width, height);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,230,0,0.16)";
+      ctx.lineWidth = Math.max(1, 1.5 * unitScale);
+      var horizonY = height * 0.62;
+      for (var row = 0; row < 6; row++) {
+        var ry = horizonY + row * ((height - horizonY) / 5);
+        ctx.beginPath(); ctx.moveTo(0, ry); ctx.lineTo(width, ry); ctx.stroke();
+      }
+      ctx.restore();
+    } else if (preset === "MIDNIGHT_NEON") {
+      var mg = ctx.createLinearGradient(0, 0, width, height);
+      mg.addColorStop(0, "#0A0C16");
+      mg.addColorStop(0.5, "#191032");
+      mg.addColorStop(1, "#0B2436");
+      ctx.fillStyle = mg;
+      ctx.fillRect(0, 0, width, height);
+    } else if (preset === "CYBER_BLUE") {
+      var cg = ctx.createLinearGradient(0, 0, 0, height);
+      cg.addColorStop(0, "#07152B");
+      cg.addColorStop(1, "#0D2B4F");
+      ctx.fillStyle = cg;
+      ctx.fillRect(0, 0, width, height);
+    } else if (preset === "SOLID_CUSTOM") {
+      ctx.fillStyle = wc.wallpaperCustomColor || "#14182B";
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    var dim = Math.max(0, Math.min(0.85, wc.wallpaperDim != null ? wc.wallpaperDim : 0));
+    if (dim > 0.005 && (wpImg || preset !== "TRANSPARENT")) {
+      ctx.save();
+      ctx.fillStyle = "rgba(0,0,0," + dim + ")";
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+  }
+
   function renderStageFrame(canvas, opts) {
     var ctx = canvas.getContext("2d", { alpha: true });
     var width = canvas.width;
     var height = canvas.height;
     ctx.clearRect(0, 0, width, height);
+
+    if (opts.mp4BgPreviewColor) {
+      ctx.fillStyle = opts.mp4BgPreviewColor;
+      ctx.fillRect(0, 0, width, height);
+    }
 
     var chart = opts.chart;
     var events = opts.modchartEvents || [];
@@ -494,6 +801,7 @@
     var noteskin = opts.noteskin;
     var customSplash = opts.customSplash;
     var customHud = opts.customHud || {};
+    var windowConfig = opts.windowConfig || null;
     var skinReady = Boolean(noteskin && noteskin.enabled && noteskin.image && noteskin.atlas);
     var splashSheetReady = Boolean(customSplash && customSplash.enabled && customSplash.image && customSplash.detectedDirs > 0);
 
@@ -522,6 +830,60 @@
     var statsFontFamily = resolveStatsFontFamily(customHud);
     var statsFontScale = Math.max(0.65, Math.min(1.85, customHud.statsFontScale != null ? Number(customHud.statsFontScale) : 1.0));
     var statsFontColor = customHud.statsFontColor || "#FFFFFF";
+
+    var windowActive = Boolean(windowConfig && windowConfig.enabled);
+    if (windowActive) {
+      drawWallpaperBackdrop(ctx, width, height, unitScale, windowConfig);
+      var winSt = evaluateWindowState(chart, events, timeMs, currentStep, windowConfig);
+      var winW = Math.max(120 * unitScale, width * winSt.widthScale);
+      var winH = Math.max(90 * unitScale, height * winSt.heightScale);
+      var winCx = winSt.normX * width;
+      var winCy = winSt.normY * height;
+      var winR = Math.max(0, Math.min(winW / 4, winH / 4, (windowConfig.cornerRadiusPx != null ? windowConfig.cornerRadiusPx : 18) * unitScale));
+      var titleH = windowConfig.showTitleBar !== false ? Math.max(20 * unitScale, 32 * unitScale) : 0;
+
+      ctx.save();
+      ctx.globalAlpha = winSt.alpha;
+      ctx.translate(winCx, winCy);
+      if (Math.abs(winSt.angleDeg) > 0.05) ctx.rotate((winSt.angleDeg * Math.PI) / 180);
+
+      var wx = -winW / 2;
+      var wy = -winH / 2;
+      drawRoundedRect(ctx, wx, wy, winW, winH, winR);
+      ctx.fillStyle = hexToRgba(windowConfig.backdropColor || "#121420", windowConfig.backdropAlpha != null ? windowConfig.backdropAlpha : 0.78);
+      ctx.fill();
+
+      ctx.save();
+      drawRoundedRect(ctx, wx, wy, winW, winH, winR);
+      ctx.clip();
+
+      if (titleH > 0) {
+        ctx.fillStyle = hexToRgba(windowConfig.accentColor || "#00E5FF", 0.22);
+        ctx.fillRect(wx, wy, winW, titleH);
+        var dotR = Math.max(3.5 * unitScale, 5 * unitScale);
+        var dotY = wy + titleH / 2;
+        ["#FF2A7A", "#FFE600", "#00E5FF"].forEach(function (dc, di) {
+          ctx.beginPath();
+          ctx.arc(wx + (16 + di * 16) * unitScale, dotY, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = dc;
+          ctx.fill();
+        });
+        ctx.fillStyle = "#F3F4FF";
+        ctx.font = "bold " + Math.round(13 * unitScale) + "px " + statsFontFamily;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(windowConfig.title || "FunkinChart Window", wx + 66 * unitScale, dotY);
+        ctx.textBaseline = "alphabetic";
+      }
+
+      var innerTop = wy + titleH;
+      var innerH = Math.max(10, winH - titleH);
+      ctx.beginPath();
+      ctx.rect(wx, innerTop, winW, innerH);
+      ctx.clip();
+      ctx.translate(wx, innerTop);
+      ctx.scale(winW / width, innerH / height);
+    }
 
     ctx.save();
     ctx.translate(width / 2 + songEffects.shakeX * unitScale, height / 2 + songEffects.shakeY * unitScale);
@@ -943,14 +1305,13 @@
         (rp.image && (rp.detectedRatings > 0 || rp.detectedDigits > 0))
       );
       if (customHud.showRatingPopup !== false && (hudStats.combo > 0 || hudStats.ratingLabel === "Miss") && hudStats.lastHitAgeMs <= 520) {
+        var animStyle = customHud.ratingComboAnim || "CLASSIC_HOP";
+        var age = hudStats.lastHitAgeMs;
+        var ratingMotion = evaluateRatingComboMotion(animStyle, age, unitScale, -1);
+
         if (hasCustomRp) {
-          var age = hudStats.lastHitAgeMs;
-          var pr = Math.max(0, Math.min(1, age / 520));
-          var rpAlpha = Math.max(0, Math.min(1, 1 - Math.max(0, pr - 0.55) / 0.45));
-          var secT = age / 1000;
-          var hopY = (-165 * secT + 310 * secT * secT) * unitScale;
-          var rpCx = width * 0.56;
-          var rpCy = height * 0.44 + hopY;
+          var rpCx = width * 0.56 + ratingMotion.dx;
+          var rpCy = height * 0.44 + ratingMotion.dy;
 
           var rl = String(hudStats.ratingLabel || "").toLowerCase();
           var indRatingImg = rl.indexOf("miss") >= 0
@@ -962,63 +1323,74 @@
                 : (rl.indexOf("shit") >= 0 ? ratingPngs.shit : ratingPngs.sick)));
 
           if (indRatingImg) {
-            drawIndividualSprite(ctx, indRatingImg, rpCx, rpCy, 118 * unitScale, rpAlpha);
+            drawIndividualSprite(ctx, indRatingImg, rpCx, rpCy, 118 * unitScale, ratingMotion.alpha, ratingMotion.angleDeg, ratingMotion.scaleX, ratingMotion.scaleY);
           } else if (rp.image) {
             var ratingSub = FC.ratingFrameForLabel ? FC.ratingFrameForLabel(rp, hudStats.ratingLabel, age) : null;
             if (ratingSub) {
-              drawSparrowSprite(ctx, rp.image, ratingSub, rpCx, rpCy, 156 * unitScale, 0, 1, 1, rpAlpha, false);
+              drawSparrowSprite(ctx, rp.image, ratingSub, rpCx, rpCy, 156 * unitScale, ratingMotion.angleDeg, ratingMotion.scaleX, ratingMotion.scaleY, ratingMotion.alpha, false);
             }
           }
 
           if (hudStats.combo > 0 && (hasAnyDigitPng || (rp.image && rp.detectedDigits > 0))) {
             var dStr = String(hudStats.combo).padStart(3, "0");
             var stepDigit = 34 * unitScale;
-            var startDx = rpCx - ((dStr.length - 1) * stepDigit) / 2;
+            var baseComboX = width * 0.56;
+            var baseComboY = height * 0.44 + 54 * unitScale;
+            var startDx = baseComboX - ((dStr.length - 1) * stepDigit) / 2;
             for (var di = 0; di < dStr.length; di++) {
+              var dMotion = evaluateRatingComboMotion(animStyle, age, unitScale, di);
               var digitNum = Number(dStr[di]);
               var indDigitImg = digitPngs[digitNum];
+              var dCx = startDx + di * stepDigit + dMotion.dx;
+              var dCy = baseComboY + dMotion.dy;
               if (indDigitImg) {
-                drawIndividualSprite(ctx, indDigitImg, startDx + di * stepDigit, rpCy + 54 * unitScale, 46 * unitScale, rpAlpha);
+                drawIndividualSprite(ctx, indDigitImg, dCx, dCy, 46 * unitScale, dMotion.alpha, dMotion.angleDeg, dMotion.scaleX, dMotion.scaleY);
               } else if (rp.image) {
                 var digitSub = FC.ratingFrameForDigit ? FC.ratingFrameForDigit(rp, digitNum, age) : null;
                 if (digitSub) {
-                  drawSparrowSprite(ctx, rp.image, digitSub, startDx + di * stepDigit, rpCy + 54 * unitScale, 48 * unitScale, 0, 1, 1, rpAlpha, false);
+                  drawSparrowSprite(ctx, rp.image, digitSub, dCx, dCy, 48 * unitScale, dMotion.angleDeg, dMotion.scaleX, dMotion.scaleY, dMotion.alpha, false);
                 }
               }
             }
           }
-        } else if (hudStats.lastHitAgeMs <= 420) {
-          var popFade = Math.max(0, 1 - hudStats.lastHitAgeMs / 420);
-          var popY = height * 0.44 - (hudStats.lastHitAgeMs * 0.04) * unitScale;
+        } else if (hudStats.lastHitAgeMs <= 480) {
           var popColor = hudStats.ratingLabel === "Miss" ? "#FF1E38" : (statsFontColor && statsFontColor !== "#FFFFFF" ? statsFontColor : "#00E5FF");
+          var popX = width * 0.56 + ratingMotion.dx;
+          var popY = height * 0.44 + ratingMotion.dy;
           ctx.save();
-          ctx.globalAlpha = popFade;
+          ctx.globalAlpha = ratingMotion.alpha;
+          ctx.translate(popX, popY);
+          if (ratingMotion.angleDeg) ctx.rotate((ratingMotion.angleDeg * Math.PI) / 180);
+          ctx.scale(ratingMotion.scaleX, ratingMotion.scaleY);
           ctx.textAlign = "center";
           ctx.font = "bold " + Math.round(28 * unitScale * statsFontScale) + "px " + statsFontFamily;
           ctx.fillStyle = "#000000";
           var popText = hudStats.ratingLabel === "Miss" ? "MISS" : hudStats.ratingLabel + " x" + hudStats.combo;
-          ctx.fillText(popText, width * 0.56 + 2, popY + 2);
+          ctx.fillText(popText, 2, 2);
           ctx.fillStyle = popColor;
-          ctx.fillText(popText, width * 0.56, popY);
+          ctx.fillText(popText, 0, 0);
           ctx.restore();
         }
       }
     }
 
-    // 5. Event Camera Flash & Banner
+    // 5. Event Camera Flash (Event text notices removed)
     if (songEffects.flashAlpha > 0.01) {
       ctx.save();
       ctx.fillStyle = "rgba(255,255,255," + songEffects.flashAlpha + ")";
       ctx.fillRect(0, 0, width, height);
       ctx.restore();
     }
-    if (songEffects.bannerText) {
-      ctx.save();
-      ctx.fillStyle = "#FFE600";
-      ctx.font = "bold " + Math.round(20 * unitScale) + "px monospace";
-      ctx.textAlign = "center";
-      ctx.fillText(songEffects.bannerText, width / 2, effDownscroll ? height - 42 * unitScale : 48 * unitScale);
-      ctx.restore();
+
+    if (windowActive) {
+      ctx.restore(); // pop inner clip + scale
+      if (windowConfig.showBorder !== false) {
+        drawRoundedRect(ctx, -winW / 2, -winH / 2, winW, winH, winR);
+        ctx.strokeStyle = windowConfig.accentColor || "#00E5FF";
+        ctx.lineWidth = Math.max(1.5, 2.8 * unitScale);
+        ctx.stroke();
+      }
+      ctx.restore(); // pop window outer transform
     }
 
     return songEffects;

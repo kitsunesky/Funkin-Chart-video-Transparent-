@@ -529,6 +529,74 @@ fun ModchartPanel(
             onCheckedChange = { onUpdateEvent(selectedEvent.copy(strumsVisible = it)) },
             testTag = "modchart_strums_visible_switch",
           )
+
+          Surface(
+            color = FnfBackground,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .border(1.dp, FnfCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("MODCHART WINDOWS (FLOATING STAGE FRAME)", style = MaterialTheme.typography.labelSmall, color = FnfCyan)
+              ToggleRow(
+                title = "Animate Stage Window in Keyframe",
+                checked = selectedEvent.affectWindow,
+                onCheckedChange = { onUpdateEvent(selectedEvent.copy(affectWindow = it)) },
+                testTag = "modchart_affect_window_switch",
+              )
+              if (selectedEvent.affectWindow) {
+                UnlimitedNumericModRow(
+                  label = "Window Offset X (Unlimited px)",
+                  value = selectedEvent.winOffsetX,
+                  sliderRange = -640f..640f,
+                  nudgeStep = 60f,
+                  unit = "px",
+                  testTag = "mod_win_x_input",
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winOffsetX = it)) },
+                )
+                UnlimitedNumericModRow(
+                  label = "Window Offset Y (Unlimited px)",
+                  value = selectedEvent.winOffsetY,
+                  sliderRange = -360f..360f,
+                  nudgeStep = 50f,
+                  unit = "px",
+                  testTag = "mod_win_y_input",
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winOffsetY = it)) },
+                )
+                ModSliderRow(
+                  label = "Window Width Scale",
+                  value = selectedEvent.winWidthScale,
+                  range = 0.2f..2.0f,
+                  display = String.format(Locale.US, "%.2fx", selectedEvent.winWidthScale),
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winWidthScale = it)) },
+                )
+                ModSliderRow(
+                  label = "Window Height Scale",
+                  value = selectedEvent.winHeightScale,
+                  range = 0.2f..2.0f,
+                  display = String.format(Locale.US, "%.2fx", selectedEvent.winHeightScale),
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winHeightScale = it)) },
+                )
+                UnlimitedNumericModRow(
+                  label = "Window Angle (deg)",
+                  value = selectedEvent.winAngleDeg,
+                  sliderRange = -360f..360f,
+                  nudgeStep = 15f,
+                  unit = "deg",
+                  testTag = "mod_win_angle_input",
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winAngleDeg = it)) },
+                )
+                ModSliderRow(
+                  label = "Window Alpha",
+                  value = selectedEvent.winAlpha,
+                  range = 0f..1f,
+                  display = "${(selectedEvent.winAlpha * 100).roundToInt()}%",
+                  onValueChange = { onUpdateEvent(selectedEvent.copy(winAlpha = it)) },
+                )
+              }
+            }
+          }
         }
       }
     }

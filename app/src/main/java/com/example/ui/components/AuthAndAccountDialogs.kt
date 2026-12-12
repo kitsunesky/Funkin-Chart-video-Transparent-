@@ -240,6 +240,7 @@ fun AuthScreen(
   var generatedCode by remember { mutableStateOf<String?>(null) }
   var copiedToast by remember { mutableStateOf(false) }
   var loginInput by remember { mutableStateOf("") }
+  var cooldownMs by remember { mutableStateOf(repository.remainingCodeGenCooldownMs()) }
 
   LaunchedEffect(Unit) {
     attemptAutoSignIn(
@@ -307,9 +308,25 @@ fun AuthScreen(
 
         HorizontalDivider(color = FnfBorder)
 
-        // Optional Sign Up (Generates Random Secret Code - No Email, No Password)
-        Text("SIGN UP (OPTIONAL — NO EMAIL OR PASSWORD)", style = MaterialTheme.typography.labelSmall, color = FnfMagenta)
+        // Optional Sign Up (Generates Random Secret Code - 1 every 3 days, No Email/Password)
+        Text("SIGN UP (OPTIONAL — ONCE EVERY 3 DAYS)", style = MaterialTheme.typography.labelSmall, color = FnfMagenta)
         if (generatedCode == null) {
+          if (cooldownMs > 0L) {
+            Surface(
+              color = FnfSurfaceVariant,
+              shape = RoundedCornerShape(8.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, FnfYellow.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+            ) {
+              Text(
+                text = "Random code limit: Next code available in ${SecretCodeUtil.formatCooldown(cooldownMs)}. Log in with your saved code or continue as guest.",
+                style = MaterialTheme.typography.bodySmall,
+                color = FnfYellow,
+                modifier = Modifier.padding(10.dp).testTag("entry_signup_cooldown_text"),
+              )
+            }
+          }
           Button(
             onClick = {
               errorText = null
@@ -320,15 +337,17 @@ fun AuthScreen(
                     isLoading = false
                     generatedCode = code
                     copiedToast = false
+                    cooldownMs = repository.remainingCodeGenCooldownMs()
                   },
                   onFailure = { err ->
                     isLoading = false
+                    cooldownMs = repository.remainingCodeGenCooldownMs()
                     errorText = err.localizedMessage ?: "Failed to create account code"
                   },
                 )
               }
             },
-            enabled = !isLoading,
+            enabled = !isLoading && cooldownMs <= 0L,
             colors = ButtonDefaults.buttonColors(containerColor = FnfMagenta),
             modifier = Modifier
               .fillMaxWidth()
@@ -337,7 +356,14 @@ fun AuthScreen(
           ) {
             Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Sign Up: Generate Random Code", style = MaterialTheme.typography.labelMedium)
+            Text(
+              text = if (cooldownMs > 0L) {
+                "Cooldown (${SecretCodeUtil.formatCooldown(cooldownMs)})"
+              } else {
+                "Sign Up: Generate Random Code"
+              },
+              style = MaterialTheme.typography.labelMedium,
+            )
           }
         } else {
           val activeNewCode = generatedCode ?: ""
@@ -705,11 +731,28 @@ fun AccountSecretCodeDialog(
           }
         }
 
-        // Sign Up Section (No email, no password)
-        Text("SIGN UP (GENERATE RANDOM CODE)", style = MaterialTheme.typography.labelSmall, color = FnfMagenta)
+        // Sign Up Section (1 random code every 3 days, no email/password)
+        Text("SIGN UP (ONCE EVERY 3 DAYS)", style = MaterialTheme.typography.labelSmall, color = FnfMagenta)
+        val cooldownRem = accountState.codeGenCooldownMsRemaining
+        if (cooldownRem > 0L) {
+          Surface(
+            color = FnfSurfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .border(1.dp, FnfYellow.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+          ) {
+            Text(
+              text = "Code generation cooldown active: next random code in ${SecretCodeUtil.formatCooldown(cooldownRem)}. You can still save data or log in with an existing code.",
+              style = MaterialTheme.typography.bodySmall,
+              color = FnfYellow,
+              modifier = Modifier.padding(10.dp).testTag("dialog_signup_cooldown_text"),
+            )
+          }
+        }
         Button(
           onClick = onSignUpGenerateCode,
-          enabled = !accountState.isBusy,
+          enabled = !accountState.isBusy && cooldownRem <= 0L,
           colors = ButtonDefaults.buttonColors(containerColor = FnfMagenta),
           modifier = Modifier
             .fillMaxWidth()
@@ -718,7 +761,14 @@ fun AccountSecretCodeDialog(
         ) {
           Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Sign Up: Generate Code & Save", style = MaterialTheme.typography.labelMedium)
+          Text(
+            text = if (cooldownRem > 0L) {
+              "Generate Code (${SecretCodeUtil.formatCooldown(cooldownRem)})"
+            } else {
+              "Sign Up: Generate Code & Save"
+            },
+            style = MaterialTheme.typography.labelMedium,
+          )
         }
 
         // Save Current Workspace button

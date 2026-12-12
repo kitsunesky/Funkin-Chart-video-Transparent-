@@ -69,6 +69,7 @@
           <button type="button" class="fc-tab active" data-tab="grid" role="tab" aria-selected="true">Grid</button>
           <button type="button" class="fc-tab" data-tab="modchart" role="tab" aria-selected="false">Modchart</button>
           <button type="button" class="fc-tab" data-tab="events" role="tab" aria-selected="false">Events</button>
+          <button type="button" class="fc-tab" data-tab="windows" role="tab" aria-selected="false">Windows</button>
           <button type="button" class="fc-tab" data-tab="noteskin" role="tab" aria-selected="false">Noteskin</button>
           <button type="button" class="fc-tab" data-tab="section" role="tab" aria-selected="false">Section</button>
           <button type="button" class="fc-tab" data-tab="song" role="tab" aria-selected="false">Song</button>
@@ -315,6 +316,57 @@
                 <button type="button" id="btn-mod-notes-vis" class="fc-chip fc-chip-active">Notes Visible: ON</button>
                 <button type="button" id="btn-mod-strums-vis" class="fc-chip fc-chip-active">Strums Visible: ON</button>
               </div>
+
+              <div class="fc-card" style="padding:8px;margin-top:6px;">
+                <div class="fc-card-header">
+                  <span class="fc-card-title">MODCHART WINDOWS (FLOATING STAGE FRAME)</span>
+                  <button type="button" id="btn-mod-affect-win" class="fc-chip">Affect Window: OFF</button>
+                </div>
+                <div id="mod-win-fields" class="fc-sliders-grid" hidden>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Offset X</span>
+                      <input type="number" id="num-winOffsetX" step="any" class="fc-num-input" value="0">
+                    </div>
+                    <input type="range" id="mod-winOffsetX" min="-640" max="640" step="2" value="0">
+                  </div>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Offset Y</span>
+                      <input type="number" id="num-winOffsetY" step="any" class="fc-num-input" value="0">
+                    </div>
+                    <input type="range" id="mod-winOffsetY" min="-360" max="360" step="2" value="0">
+                  </div>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Width Scale</span>
+                      <input type="number" id="num-winWidthScale" step="any" class="fc-num-input" value="1">
+                    </div>
+                    <input type="range" id="mod-winWidthScale" min="0.2" max="1.6" step="0.02" value="1">
+                  </div>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Height Scale</span>
+                      <input type="number" id="num-winHeightScale" step="any" class="fc-num-input" value="1">
+                    </div>
+                    <input type="range" id="mod-winHeightScale" min="0.2" max="1.6" step="0.02" value="1">
+                  </div>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Angle Deg</span>
+                      <input type="number" id="num-winAngleDeg" step="any" class="fc-num-input" value="0">
+                    </div>
+                    <input type="range" id="mod-winAngleDeg" min="-360" max="360" step="2" value="0">
+                  </div>
+                  <div class="fc-slider-field">
+                    <div class="fc-slider-top">
+                      <span>Win Opacity</span>
+                      <input type="number" id="num-winAlpha" step="any" class="fc-num-input" value="1">
+                    </div>
+                    <input type="range" id="mod-winAlpha" min="0" max="1" step="0.02" value="1">
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -359,6 +411,124 @@
               <div id="ev-hint" class="fc-hint-box" hidden></div>
               <div class="fc-btn-row">
                 <button type="button" id="btn-move-event-playhead" class="fc-btn fc-btn-cyan">Move Event to Playhead</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2C: WINDOWS & WALLPAPER -->
+          <div id="panel-windows" class="fc-panel">
+            <div class="fc-card">
+              <div class="fc-card-header">
+                <span class="fc-card-title">FLOATING STAGE WINDOW</span>
+                <button type="button" id="btn-win-enabled" class="fc-chip">Window Mode: OFF</button>
+              </div>
+              <p class="fc-muted">Put the FNF chart stage inside a resizable, movable window with optional Wallpaper Behind Windows, Move Window &amp; Resize Window events, and Window Modcharts.</p>
+              <div class="fc-btn-row">
+                <button type="button" id="btn-win-add-move" class="fc-btn-sm fc-btn-cyan">+ Move Window Event</button>
+                <button type="button" id="btn-win-add-resize" class="fc-btn-sm fc-btn-magenta">+ Resize Window Event</button>
+                <button type="button" id="btn-win-reset" class="fc-btn-sm fc-btn-outline">Reset Window</button>
+              </div>
+              <div class="fc-form-grid">
+                <label class="fc-field">
+                  <span>Window Title</span>
+                  <input type="text" id="input-win-title" value="FunkinChart Window">
+                </label>
+                <div class="fc-chip-row" style="align-self:end;">
+                  <button type="button" id="btn-win-titlebar" class="fc-chip fc-chip-active">Title Bar: ON</button>
+                  <button type="button" id="btn-win-border" class="fc-chip fc-chip-active">Border: ON</button>
+                </div>
+              </div>
+              <div class="fc-form-grid">
+                <label class="fc-field">
+                  <span>Window Accent Color</span>
+                  <div class="fc-btn-group">
+                    <input type="color" id="input-win-accent" value="#00E5FF">
+                    <input type="text" id="input-win-accent-hex" value="#00E5FF" maxlength="7">
+                  </div>
+                </label>
+                <label class="fc-field">
+                  <span>Window Backdrop Color</span>
+                  <div class="fc-btn-group">
+                    <input type="color" id="input-win-backdrop" value="#121420">
+                    <input type="text" id="input-win-backdrop-hex" value="#121420" maxlength="7">
+                  </div>
+                </label>
+              </div>
+              <div class="fc-sliders-grid">
+                <label class="fc-slider-field">
+                  <span>Base X Pos: <b id="val-win-x">50%</b></span>
+                  <input type="range" id="win-x" min="0.1" max="0.9" step="0.01" value="0.5">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Base Y Pos: <b id="val-win-y">50%</b></span>
+                  <input type="range" id="win-y" min="0.1" max="0.9" step="0.01" value="0.5">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Width Scale: <b id="val-win-w">82%</b></span>
+                  <input type="range" id="win-w" min="0.25" max="1.15" step="0.01" value="0.82">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Height Scale: <b id="val-win-h">82%</b></span>
+                  <input type="range" id="win-h" min="0.25" max="1.15" step="0.01" value="0.82">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Corner Radius: <b id="val-win-radius">18px</b></span>
+                  <input type="range" id="win-radius" min="0" max="48" step="1" value="18">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Window Angle: <b id="val-win-angle">0 deg</b></span>
+                  <input type="range" id="win-angle" min="-45" max="45" step="1" value="0">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Window Opacity: <b id="val-win-alpha">100%</b></span>
+                  <input type="range" id="win-alpha" min="0.15" max="1.0" step="0.05" value="1">
+                </label>
+                <label class="fc-slider-field">
+                  <span>Backdrop Fill Alpha: <b id="val-win-bd-alpha">78%</b></span>
+                  <input type="range" id="win-bd-alpha" min="0" max="1.0" step="0.02" value="0.78">
+                </label>
+              </div>
+            </div>
+
+            <div class="fc-card">
+              <div class="fc-card-title">WALLPAPER BEHIND WINDOWS</div>
+              <p class="fc-muted">Choose a built-in wallpaper preset, solid color, or upload your own PNG/JPG wallpaper behind floating windows.</p>
+              <div class="fc-chip-row" id="wallpaper-preset-row">
+                <button type="button" class="fc-chip fc-chip-active" data-wp="TRANSPARENT">Transparent</button>
+                <button type="button" class="fc-chip" data-wp="DARK_GRID">Dark Grid</button>
+                <button type="button" class="fc-chip" data-wp="SYNTHWAVE_SUNSET">Synthwave</button>
+                <button type="button" class="fc-chip" data-wp="MIDNIGHT_NEON">Midnight Neon</button>
+                <button type="button" class="fc-chip" data-wp="CYBER_BLUE">Cyber Blue</button>
+                <button type="button" class="fc-chip" data-wp="SOLID_CUSTOM">Solid Color</button>
+              </div>
+              <div class="fc-form-grid">
+                <label class="fc-field">
+                  <span>Custom Wallpaper Color</span>
+                  <div class="fc-btn-group">
+                    <input type="color" id="input-wp-color" value="#14182B">
+                    <input type="text" id="input-wp-hex" value="#14182B" maxlength="7">
+                  </div>
+                </label>
+                <div class="fc-field">
+                  <span>Wallpaper Fit Mode</span>
+                  <div class="fc-chip-row" id="wallpaper-fit-row">
+                    <button type="button" class="fc-chip fc-chip-active" data-wpfit="COVER">Cover</button>
+                    <button type="button" class="fc-chip" data-wpfit="CONTAIN">Contain</button>
+                    <button type="button" class="fc-chip" data-wpfit="TILE">Tile</button>
+                  </div>
+                </div>
+              </div>
+              <div class="fc-btn-row">
+                <label class="fc-btn fc-btn-cyan" for="input-wallpaper-img">Upload Wallpaper Image</label>
+                <input type="file" id="input-wallpaper-img" accept="image/*" hidden>
+                <button type="button" id="btn-clear-wallpaper-img" class="fc-btn fc-btn-danger" hidden>Remove Wallpaper Image</button>
+              </div>
+              <div id="wallpaper-status" class="fc-mono-box">Wallpaper: Transparent (Alpha Preserved)</div>
+              <div class="fc-sliders-grid">
+                <label class="fc-slider-field">
+                  <span>Wallpaper Dim Scrim: <b id="val-wp-dim">0%</b></span>
+                  <input type="range" id="wallpaper-dim" min="0" max="0.85" step="0.05" value="0">
+                </label>
               </div>
             </div>
           </div>
@@ -524,6 +694,10 @@
             <div class="fc-card">
               <div class="fc-card-title">CUSTOM RATING PNGs (INCL. MISS) &amp; SCORE DIGIT PNGs (0-9)</div>
               <p class="fc-muted">Upload individual PNG images for each rating (Sick, Good, Bad, Shit, Miss) and each digit (0-9) for combo and graphical score.</p>
+              <div class="fc-field">
+                <span>Rating &amp; Combo Movement Animation</span>
+                <div class="fc-chip-row" id="rating-anim-row"></div>
+              </div>
               <div class="fc-rating-png-grid">
                 <div class="fc-slot-pill">
                   <label class="fc-btn-sm fc-btn-cyan" for="input-rating-png-sick">Sick .png</label>
@@ -765,11 +939,28 @@
               <div class="fc-chip-row" id="export-format-chips">
                 <button type="button" class="fc-chip fc-chip-active" data-format="WEBM_ALPHA">WebM Alpha</button>
                 <button type="button" class="fc-chip" data-format="MOV_ALPHA">MOV Alpha</button>
+                <button type="button" class="fc-chip" data-format="GIF_ALPHA">GIF Alpha</button>
+                <button type="button" class="fc-chip" data-format="WEBP_ALPHA">WebP Alpha</button>
                 <button type="button" class="fc-chip" data-format="MP4">MP4 Video</button>
                 <button type="button" class="fc-chip" data-format="PNG_ZIP">PNG Sequence ZIP</button>
                 <button type="button" class="fc-chip" data-format="BOTH">Both WebM + PNG ZIP</button>
               </div>
               <div id="export-format-note" class="fc-muted" style="margin-bottom:8px;">VP8 WebM with embedded alpha channel for transparent overlays.</div>
+
+              <div id="mp4-bg-screen-box" class="fc-card" style="padding:8px;margin-bottom:8px;" hidden>
+                <div class="fc-card-title">MP4 CHROMA / SCREEN BACKGROUND (MP4 ONLY)</div>
+                <div class="fc-chip-row" id="mp4-bg-chips">
+                  <button type="button" class="fc-chip fc-chip-active" data-mp4bg="BLACK">Black (#000000)</button>
+                  <button type="button" class="fc-chip" data-mp4bg="GREEN_SCREEN">Green Screen (#00FF00)</button>
+                  <button type="button" class="fc-chip" data-mp4bg="BLUE_SCREEN">Blue Screen (#0000FF)</button>
+                  <button type="button" class="fc-chip" data-mp4bg="CUSTOM">Custom Color</button>
+                </div>
+                <div id="mp4-bg-custom-row" class="fc-btn-group" style="margin-top:4px;" hidden>
+                  <input type="color" id="input-mp4-bg-color" value="#00FF00">
+                  <input type="text" id="input-mp4-bg-hex" value="#00FF00" maxlength="7" style="width:96px;">
+                </div>
+                <div id="mp4-bg-note" class="fc-muted">Only applied when exporting standard MP4. Alpha formats always remain transparent.</div>
+              </div>
 
               <div class="fc-form-grid">
                 <label class="fc-field">
@@ -895,6 +1086,7 @@
             <button type="button" id="btn-login-code" class="fc-btn fc-btn-outline">Log In with Code</button>
           </div>
         </div>
+        <div id="account-cooldown-note" class="fc-hint-box">Random code cooldown: Ready to generate.</div>
         <div id="account-status-box" class="fc-mono-box">Guest Mode active. Sign up or log in with a code anytime—or keep editing as a guest.</div>
         <div class="fc-btn-row" style="justify-content: flex-end;">
           <button type="button" id="btn-continue-guest" class="fc-btn fc-btn-outline">Continue as Guest</button>

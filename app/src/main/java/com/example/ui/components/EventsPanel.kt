@@ -224,6 +224,18 @@ fun EventsPanel(
               style = MaterialTheme.typography.labelSmall,
               color = FnfYellow,
             )
+          } else if (selected.eventName.lowercase().contains("move window")) {
+            Text(
+              text = "V1: offsetX,offsetY (e.g. 140,-45)   •   V2: durationSec,easing (e.g. 0.6,sineInOut)",
+              style = MaterialTheme.typography.labelSmall,
+              color = FnfYellow,
+            )
+          } else if (selected.eventName.lowercase().contains("resize window")) {
+            Text(
+              text = "V1: widthScale,heightScale (e.g. 0.55,0.65)   •   V2: durationSec,easing (e.g. 0.6,backOut)",
+              style = MaterialTheme.typography.labelSmall,
+              color = FnfYellow,
+            )
           }
           Button(
             onClick = { onUpdateEvent(selected.copy(timeMs = currentTimeMs)) },

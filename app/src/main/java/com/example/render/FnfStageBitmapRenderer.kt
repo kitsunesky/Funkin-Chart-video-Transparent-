@@ -1,14 +1,17 @@
 package com.example.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import com.example.modchart.ModchartEngine
 import com.example.model.CustomHudConfig
@@ -20,6 +23,9 @@ import com.example.model.FnfNote
 import com.example.model.ModchartEvent
 import com.example.model.NoteTypeOption
 import com.example.model.SparrowSubTexture
+import com.example.model.WallpaperFitMode
+import com.example.model.WallpaperPreset
+import com.example.model.WindowConfig
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -143,6 +149,7 @@ class FnfStageBitmapRenderer(
     noteskin: CustomNoteskin? = null,
     customSplash: CustomSplash? = null,
     customHud: CustomHudConfig = CustomHudConfig(),
+    windowConfig: WindowConfig = WindowConfig(),
   ): Bitmap {
     bitmap.eraseColor(Color.TRANSPARENT)
 
@@ -168,6 +175,92 @@ class FnfStageBitmapRenderer(
     val skinBitmap = if (noteskin?.isReady == true) noteskin.bitmap else null
     val splashBitmap = if (customSplash?.isReady == true) customSplash.bitmap else null
     val songEffects = StageEvaluator.evaluateSongEvents(chart, timeMs)
+    val winState = StageEvaluator.evaluateWindowState(timeMs, currentStep, chart, events, windowConfig)
+
+    if (winState.enabled) {
+      drawWallpaperBackdrop(windowConfig, unitScale)
+    }
+
+    var outerSaveCount = -1
+    var clientSaveCount = -1
+    var winRect: RectF? = null
+    var winCornerPx = 0f
+    if (winState.enabled) {
+      val winW = (width * winState.widthScale).coerceIn(width * 0.2f, width * 1.6f)
+      val winH = (height * winState.heightScale).coerceIn(height * 0.2f, height * 1.6f)
+      val winCx = width / 2f + winState.offsetX * unitScale
+      val winCy = height / 2f + winState.offsetY * unitScale
+      val winLeft = winCx - winW / 2f
+      val winTop = winCy - winH / 2f
+      val rect = RectF(winLeft, winTop, winLeft + winW, winTop + winH)
+      winRect = rect
+      winCornerPx = windowConfig.cornerRadiusDp.coerceIn(0f, 48f) * unitScale
+
+      val winAlphaInt = (winState.alpha * 255f).toInt().coerceIn(0, 255)
+      outerSaveCount = if (winAlphaInt < 255) {
+        canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), winAlphaInt)
+      } else {
+        canvas.save()
+      }
+      canvas.translate(winCx, winCy)
+      canvas.rotate(winState.angleDeg)
+      canvas.translate(-winCx, -winCy)
+
+      // Subtle drop shadow
+      if (windowConfig.bgAlpha > 0.08f) {
+        fillPaint.color = Color.BLACK
+        fillPaint.alpha = 115
+        tailRect.set(rect.left, rect.top + 6f * unitScale, rect.right, rect.bottom + 8f * unitScale)
+        canvas.drawRoundRect(tailRect, winCornerPx, winCornerPx, fillPaint)
+      }
+
+      val clipPath = Path().apply { addRoundRect(rect, winCornerPx, winCornerPx, Path.Direction.CW) }
+      val bgSave = canvas.save()
+      canvas.clipPath(clipPath)
+      fillPaint.color = windowConfig.bgColorArgb
+      fillPaint.alpha = (windowConfig.bgAlpha.coerceIn(0f, 1f) * 255f).toInt()
+      canvas.drawRect(rect, fillPaint)
+
+      val titleH = if (windowConfig.showTitleBar) (30f * unitScale).coerceIn(14f, winH * 0.16f) else 0f
+      if (windowConfig.showTitleBar && titleH > 0f) {
+        fillPaint.color = 0xFF191D32.toInt()
+        fillPaint.alpha = (windowConfig.bgAlpha.coerceIn(0.35f, 1f) * 245f).toInt()
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + titleH, fillPaint)
+
+        fillPaint.color = windowConfig.accentColorArgb
+        fillPaint.alpha = 190
+        canvas.drawRect(rect.left, rect.top + titleH - 1.5f * unitScale, rect.right, rect.top + titleH, fillPaint)
+
+        val dotR = (titleH * 0.18f).coerceIn(2.5f, 7f)
+        val dotY = rect.top + titleH * 0.5f
+        fillPaint.alpha = 240
+        fillPaint.color = 0xFFFF5F56.toInt()
+        canvas.drawCircle(rect.left + titleH * 0.55f, dotY, dotR, fillPaint)
+        fillPaint.color = 0xFFFFBD2E.toInt()
+        canvas.drawCircle(rect.left + titleH * 1.15f, dotY, dotR, fillPaint)
+        fillPaint.color = 0xFF27C93F.toInt()
+        canvas.drawCircle(rect.left + titleH * 1.75f, dotY, dotR, fillPaint)
+
+        if (windowConfig.title.isNotBlank()) {
+          textPaint.textSize = (titleH * 0.44f).coerceIn(8f, 16f * unitScale)
+          textPaint.color = Color.WHITE
+          textPaint.alpha = 230
+          canvas.drawText(windowConfig.title.take(32), rect.centerX(), dotY + textPaint.textSize * 0.35f, textPaint)
+          textPaint.alpha = 255
+        }
+      }
+      canvas.restoreToCount(bgSave)
+
+      val padPx = if (windowConfig.showBorder) 2.5f * unitScale else 0f
+      val clientLeft = rect.left + padPx
+      val clientTop = rect.top + titleH
+      val clientW = (rect.width() - padPx * 2f).coerceAtLeast(16f)
+      val clientH = (rect.height() - titleH - padPx).coerceAtLeast(16f)
+      clientSaveCount = canvas.save()
+      canvas.clipRect(clientLeft, clientTop, clientLeft + clientW, clientTop + clientH)
+      canvas.translate(clientLeft, clientTop)
+      canvas.scale(clientW / width.toFloat(), clientH / height.toFloat())
+    }
 
     canvas.save()
     canvas.translate(width / 2f + songEffects.shakeX * unitScale, height / 2f + songEffects.shakeY * unitScale)
@@ -474,21 +567,157 @@ class FnfStageBitmapRenderer(
       drawCustomHudOverlay(chart, allNotes, timeMs, effDownscroll, unitScale, customHud, songEffects)
     }
 
-    // 5. Event Flash & Event Banner
+    // 5. Event Camera Flash (notice text banners intentionally removed)
     if (songEffects.flashAlpha > 0.01f) {
       fillPaint.color = Color.WHITE
       fillPaint.alpha = (songEffects.flashAlpha * 255f).toInt().coerceIn(0, 220)
       canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
     }
-    val banner = songEffects.bannerText
-    if (banner != null) {
-      textPaint.textSize = 20f * unitScale
-      textPaint.color = 0xFFF9D423.toInt()
-      val bannerY = if (effDownscroll) height - 30f * unitScale else 36f * unitScale
-      canvas.drawText(banner, width / 2f, bannerY, textPaint)
+
+    if (winState.enabled) {
+      if (clientSaveCount != -1) {
+        canvas.restoreToCount(clientSaveCount)
+      }
+      if (windowConfig.showBorder && winRect != null) {
+        strokePaint.color = windowConfig.accentColorArgb
+        strokePaint.alpha = 235
+        strokePaint.strokeWidth = 2.6f * unitScale
+        canvas.drawRoundRect(winRect, winCornerPx, winCornerPx, strokePaint)
+      }
+      if (outerSaveCount != -1) {
+        canvas.restoreToCount(outerSaveCount)
+      }
     }
 
     return bitmap
+  }
+
+  private fun drawWallpaperBackdrop(windowConfig: WindowConfig, unitScale: Float) {
+    val w = width.toFloat()
+    val h = height.toFloat()
+    var drewAny = false
+    when (windowConfig.wallpaperPreset) {
+      WallpaperPreset.TRANSPARENT -> Unit
+      WallpaperPreset.SOLID_CUSTOM -> {
+        fillPaint.color = windowConfig.wallpaperCustomColorArgb
+        fillPaint.alpha = 255
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        drewAny = true
+      }
+      WallpaperPreset.DARK_GRID -> {
+        fillPaint.color = 0xFF090B14.toInt()
+        fillPaint.alpha = 255
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        strokePaint.color = 0xFF233058.toInt()
+        strokePaint.alpha = 140
+        strokePaint.strokeWidth = 1.4f * unitScale
+        val step = 48f * unitScale
+        var x = 0f
+        while (x <= w) { canvas.drawLine(x, 0f, x, h, strokePaint); x += step }
+        var y = 0f
+        while (y <= h) { canvas.drawLine(0f, y, w, y, strokePaint); y += step }
+        drewAny = true
+      }
+      WallpaperPreset.SYNTHWAVE_SUNSET -> {
+        val grad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(0xFF170733.toInt(), 0xFF4F1368.toInt(), 0xFFD93E6A.toInt()),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP,
+          )
+        }
+        canvas.drawRect(0f, 0f, w, h, grad)
+        fillPaint.color = 0xFFFFB74D.toInt()
+        fillPaint.alpha = 185
+        canvas.drawCircle(w * 0.5f, h * 0.52f, 115f * unitScale, fillPaint)
+        strokePaint.color = 0xFFFF40C5.toInt()
+        strokePaint.alpha = 135
+        strokePaint.strokeWidth = 1.6f * unitScale
+        val horizY = h * 0.56f
+        for (i in 0..8) {
+          val yy = horizY + (i * i) * (h * 0.44f / 64f)
+          canvas.drawLine(0f, yy, w, yy, strokePaint)
+        }
+        for (i in -6..6) {
+          canvas.drawLine(w * 0.5f + i * 28f * unitScale, horizY, w * 0.5f + i * 155f * unitScale, h, strokePaint)
+        }
+        drewAny = true
+      }
+      WallpaperPreset.MIDNIGHT_NEON -> {
+        val grad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(0xFF050711.toInt(), 0xFF131936.toInt(), 0xFF1D0D2E.toInt()),
+            null,
+            Shader.TileMode.CLAMP,
+          )
+        }
+        canvas.drawRect(0f, 0f, w, h, grad)
+        strokePaint.color = 0xFF9C27B0.toInt()
+        strokePaint.alpha = 90
+        strokePaint.strokeWidth = 2f * unitScale
+        val step = 64f * unitScale
+        var x = -h
+        while (x <= w + h) { canvas.drawLine(x, 0f, x + h * 0.55f, h, strokePaint); x += step }
+        drewAny = true
+      }
+      WallpaperPreset.CYBER_BLUE -> {
+        val grad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(0xFF041022.toInt(), 0xFF0A2444.toInt()),
+            null,
+            Shader.TileMode.CLAMP,
+          )
+        }
+        canvas.drawRect(0f, 0f, w, h, grad)
+        strokePaint.color = 0xFF00E5FF.toInt()
+        strokePaint.alpha = 70
+        strokePaint.strokeWidth = 1.4f * unitScale
+        val step = 44f * unitScale
+        var x = 0f
+        while (x <= w) { canvas.drawLine(x, 0f, x, h, strokePaint); x += step }
+        var y = 0f
+        while (y <= h) { canvas.drawLine(0f, y, w, y, strokePaint); y += step }
+        drewAny = true
+      }
+    }
+
+    val customBmp = windowConfig.wallpaperBitmap
+    if (customBmp != null && !customBmp.isRecycled) {
+      val bw = customBmp.width.coerceAtLeast(1).toFloat()
+      val bh = customBmp.height.coerceAtLeast(1).toFloat()
+      spritePaint.alpha = 255
+      spritePaint.colorFilter = null
+      when (windowConfig.wallpaperFitMode) {
+        WallpaperFitMode.TILE -> {
+          val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(customBmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+          }
+          canvas.drawRect(0f, 0f, w, h, tilePaint)
+        }
+        WallpaperFitMode.COVER, WallpaperFitMode.CONTAIN -> {
+          val scale = if (windowConfig.wallpaperFitMode == WallpaperFitMode.COVER) {
+            maxOf(w / bw, h / bh)
+          } else {
+            minOf(w / bw, h / bh)
+          }
+          val drawW = bw * scale
+          val drawH = bh * scale
+          srcRect.set(0, 0, customBmp.width, customBmp.height)
+          dstRect.set((w - drawW) / 2f, (h - drawH) / 2f, (w + drawW) / 2f, (h + drawH) / 2f)
+          canvas.drawBitmap(customBmp, srcRect, dstRect, spritePaint)
+        }
+      }
+      drewAny = true
+    }
+
+    if (drewAny && windowConfig.wallpaperDim > 0.01f) {
+      fillPaint.color = Color.BLACK
+      fillPaint.alpha = (windowConfig.wallpaperDim.coerceIn(0f, 0.9f) * 255f).toInt()
+      canvas.drawRect(0f, 0f, w, h, fillPaint)
+    }
   }
 
   private fun formatClock(ms: Double): String {
@@ -673,19 +902,25 @@ class FnfStageBitmapRenderer(
       }
     }
 
-    // Hit Rating & Combo Popup (Individual PNGs per rating including Miss -> Sparrow XML -> Text)
+    // Hit Rating & Combo Popup (12 movement animation modes; Individual PNGs -> Sparrow XML -> Text)
     if (hud.showRatingPopup && stats.lastHitAgeMs <= 520.0 && (stats.combo > 0 || stats.ratingLabel == "Miss")) {
-      val p = (stats.lastHitAgeMs / 520.0).toFloat().coerceIn(0f, 1f)
-      val fade = (1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f).coerceIn(0f, 1f)
-      val alphaInt = (fade * 255f).toInt().coerceIn(0, 255)
-      val secT = (stats.lastHitAgeMs / 1000.0).toFloat()
-      val hopY = (-165f * secT + 310f * secT * secT) * unitScale
-      val popCx = width * 0.56f
-      val popCy = height * 0.44f + hopY
+      val ratingPose = StageEvaluator.evaluateRatingComboMotion(hud.ratingComboAnim, stats.lastHitAgeMs, unitScale, -1)
+      val alphaInt = (ratingPose.alpha * 255f).toInt().coerceIn(0, 255)
+      val popCx = width * 0.56f + ratingPose.dx
+      val popCy = height * 0.44f + ratingPose.dy
 
       val indBmp = if (popup.enabled) popup.individualRatingBitmap(stats.ratingLabel) else null
       if (indBmp != null) {
-        drawIndividualBitmap(indBmp, popCx, popCy, 108f * unitScale, alphaInt)
+        drawIndividualBitmap(
+          bmp = indBmp,
+          cx = popCx,
+          cy = popCy,
+          targetHeight = 108f * unitScale,
+          alphaInt = alphaInt,
+          scaleX = ratingPose.scaleX,
+          scaleY = ratingPose.scaleY,
+          angleDeg = ratingPose.angleDeg,
+        )
       } else if (popup.isSheetReady && popup.bitmap != null) {
         val ratingSub = popup.frameForRating(stats.ratingLabel, stats.lastHitAgeMs)
         if (ratingSub != null) {
@@ -695,46 +930,65 @@ class FnfStageBitmapRenderer(
             cx = popCx,
             cy = popCy,
             targetSize = 165f * unitScale,
-            angleDeg = 0f,
-            scaleX = 1f,
-            scaleY = 1f,
+            angleDeg = ratingPose.angleDeg,
+            scaleX = ratingPose.scaleX,
+            scaleY = ratingPose.scaleY,
             alphaInt = alphaInt,
             isHurt = false,
           )
         }
       } else {
+        canvas.save()
+        canvas.translate(centerX + ratingPose.dx, height * 0.48f + ratingPose.dy)
+        canvas.rotate(ratingPose.angleDeg)
+        canvas.scale(ratingPose.scaleX, ratingPose.scaleY)
         textPaint.typeface = statsTypeface
         textPaint.textSize = 26f * unitScale * fontScale
         textPaint.color = if (stats.ratingLabel == "Miss") 0xFFFF2B56.toInt() else hud.statsFontColorArgb
         textPaint.alpha = alphaInt
         val txt = if (stats.ratingLabel == "Miss") "MISS" else "${stats.ratingLabel.uppercase()}  ${stats.combo}x"
-        canvas.drawText(txt, centerX, height * 0.48f + hopY, textPaint)
+        canvas.drawText(txt, 0f, 0f, textPaint)
         textPaint.alpha = 255
         textPaint.typeface = defaultTypeface
+        canvas.restore()
       }
 
       if (stats.combo > 0 && popup.enabled && (popup.detectedIndividualDigitsCount > 0 || (popup.isSheetReady && popup.detectedDigitsCount > 0))) {
         val digitsStr = stats.combo.toString().padStart(3, '0')
         val stepDigit = 36f * unitScale
-        val startX = popCx - ((digitsStr.length - 1) * stepDigit) / 2f
+        val startX = width * 0.56f - ((digitsStr.length - 1) * stepDigit) / 2f
+        val baseDigitY = height * 0.44f + 58f * unitScale
         digitsStr.forEachIndexed { idx, ch ->
           val d = ch.digitToInt()
+          val dPose = StageEvaluator.evaluateRatingComboMotion(hud.ratingComboAnim, stats.lastHitAgeMs, unitScale, idx)
+          val dAlpha = (dPose.alpha * 255f).toInt().coerceIn(0, 255)
+          val dCx = startX + idx * stepDigit + dPose.dx
+          val dCy = baseDigitY + dPose.dy
           val dBmp = popup.digitPngBitmaps[d]
           if (dBmp != null) {
-            drawIndividualBitmap(dBmp, startX + idx * stepDigit, popCy + 58f * unitScale, 46f * unitScale, alphaInt)
+            drawIndividualBitmap(
+              bmp = dBmp,
+              cx = dCx,
+              cy = dCy,
+              targetHeight = 46f * unitScale,
+              alphaInt = dAlpha,
+              scaleX = dPose.scaleX,
+              scaleY = dPose.scaleY,
+              angleDeg = dPose.angleDeg,
+            )
           } else if (popup.isSheetReady && popup.bitmap != null) {
             val dSub = popup.frameForDigit(d, stats.lastHitAgeMs)
             if (dSub != null) {
               drawSparrowSprite(
                 sheet = popup.bitmap,
                 sub = dSub,
-                cx = startX + idx * stepDigit,
-                cy = popCy + 58f * unitScale,
+                cx = dCx,
+                cy = dCy,
                 targetSize = 52f * unitScale,
-                angleDeg = 0f,
-                scaleX = 1f,
-                scaleY = 1f,
-                alphaInt = alphaInt,
+                angleDeg = dPose.angleDeg,
+                scaleX = dPose.scaleX,
+                scaleY = dPose.scaleY,
+                alphaInt = dAlpha,
                 isHurt = false,
               )
             }
@@ -750,15 +1004,23 @@ class FnfStageBitmapRenderer(
     cy: Float,
     targetHeight: Float,
     alphaInt: Int,
+    scaleX: Float = 1f,
+    scaleY: Float = 1f,
+    angleDeg: Float = 0f,
   ) {
     srcRect.set(0, 0, bmp.width, bmp.height)
     val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
     val drawH = targetHeight
     val drawW = targetHeight * aspect
-    dstRect.set(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
     spritePaint.alpha = alphaInt.coerceIn(0, 255)
     spritePaint.colorFilter = null
+    canvas.save()
+    canvas.translate(cx, cy)
+    if (angleDeg != 0f) canvas.rotate(angleDeg)
+    if (scaleX != 1f || scaleY != 1f) canvas.scale(scaleX, scaleY)
+    dstRect.set(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
     canvas.drawBitmap(bmp, srcRect, dstRect, spritePaint)
+    canvas.restore()
   }
 
   private fun drawHealthIconBitmap(
